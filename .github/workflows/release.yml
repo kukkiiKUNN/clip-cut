@@ -1,0 +1,40 @@
+# ===== 自動でMac用アプリを作ってReleaseに付ける =====
+# GitHubのページで Release を「Publish」すると動く（タグ例：v0.2.0）
+
+name: リリース
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14   # Apple Silicon のMac
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: コードを取ってくる
+        uses: actions/checkout@v4
+
+      - name: Node.jsを準備
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 必要なものをインストール
+        run: npm ci
+
+      - name: タグの番号をアプリのバージョンにする
+        run: npm version "${TAG#v}" --no-git-tag-version --allow-same-version
+
+      - name: アプリを作る
+        run: npm run dist
+
+      - name: Releaseにファイルを付ける
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/*.zip dist/*.dmg --clobber

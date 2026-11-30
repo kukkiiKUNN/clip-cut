@@ -1,0 +1,26 @@
+// ===== 画面と裏側をつなぐ橋 =====
+// 画面（src/app.js）からは window.api.〇〇 で使える
+
+const { contextBridge, ipcRenderer, webUtils } = require('electron')
+const { pathToFileURL } = require('url')
+
+contextBridge.exposeInMainWorld('api', {
+  getVersion: () => ipcRenderer.invoke('get-version'),
+  pickVideos: () => ipcRenderer.invoke('pick-videos'),
+
+  // ファイルの場所 → <video>で読める形に
+  toUrl: (filePath) => pathToFileURL(filePath).href,
+  // ドラッグされたファイル → ファイルの場所
+  pathOf: (file) => webUtils.getPathForFile(file),
+
+  exportVideo: (clips, options) => ipcRenderer.invoke('export', clips, options),
+  cancelExport: () => ipcRenderer.invoke('cancel-export'),
+  showFile: (filePath) => ipcRenderer.invoke('show-file', filePath),
+
+  checkUpdate: () => ipcRenderer.invoke('check-update'),
+  doUpdate: () => ipcRenderer.invoke('do-update'),
+
+  onExportProgress: (fn) => ipcRenderer.on('export-progress', (e, p) => fn(p)),
+  onUpdateProgress: (fn) => ipcRenderer.on('update-progress', (e, p) => fn(p)),
+  onMenu: (fn) => ipcRenderer.on('menu', (e, name) => fn(name))
+})

@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; media-src 'self' file:; img-src 'self' data: file:; style-src 'self' 'unsafe-inline'">
+  <title>ClipCut</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- 上のバー -->
+  <header id="top">
+    <div class="logo">Clip<span>Cut</span></div>
+    <div id="version" class="dim"></div>
+    <div id="updateBar" class="update hidden">
+      <span id="updateText"></span>
+      <button id="updateBtn" class="small">アップデート</button>
+    </div>
+    <div class="grow"></div>
+    <button id="exportBtn" class="main-btn">書き出し</button>
+  </header>
+
+  <main>
+    <!-- 左：素材 -->
+    <aside id="library">
+      <div class="side-head">
+        <h2>素材</h2>
+        <button id="openBtn" class="small">＋ 読み込む</button>
+      </div>
+      <div id="libList"></div>
+      <div id="libEmpty" class="empty">
+        <div class="big">🎮</div>
+        動画をここにドラッグ<br>または「＋ 読み込む」
+      </div>
+    </aside>
+
+    <!-- 真ん中：プレビュー -->
+    <section id="stage">
+      <div id="screen">
+        <video id="player"></video>
+        <div id="noClip" class="empty">素材をタイムラインに入れるとここに映るよ<br><span class="dim">（ダブルクリック or ドラッグ）</span></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 下：タイムライン -->
+  <section id="timeline">
+    <div id="tools">
+      <button id="playBtn" class="icon" title="再生 / 停止（スペース）">▶</button>
+      <div id="timeText">0:00.00 / 0:00.00</div>
+      <div class="sep"></div>
+      <button id="splitBtn" title="再生位置で分割（S）">✂ 分割</button>
+      <button id="deleteBtn" title="選んだクリップを削除（Delete）">🗑 削除</button>
+      <div class="sep"></div>
+      <button id="undoBtn" class="icon" title="元に戻す（⌘Z）">↶</button>
+      <button id="redoBtn" class="icon" title="やり直す（⇧⌘Z）">↷</button>
+      <div class="grow"></div>
+      <span class="dim">ズーム</span>
+      <input id="zoom" type="range" min="2" max="300" value="40">
+      <button id="fitBtn" class="small" title="全体を表示">全体</button>
+    </div>
+    <div id="scroll">
+      <div id="inner">
+        <div id="ruler"></div>
+        <div id="track"></div>
+        <div id="dropLine" class="hidden"></div>
+        <div id="playhead"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 書き出しの画面 -->
+  <div id="exportBox" class="modal hidden">
+    <div class="card">
+      <h2>書き出し</h2>
+      <div id="exportInfo" class="dim"></div>
+      <label>サイズ
+        <select id="sizeSel">
+          <option value="720">720p（1280×720）</option>
+          <option value="1080" selected>1080p（1920×1080）</option>
+          <option value="1440">1440p（2560×1440）</option>
+          <option value="2160">4K（3840×2160）</option>
+        </select>
+      </label>
+      <label>フレームレート
+        <select id="fpsSel">
+          <option value="60" selected>60fps（ゲーム向け）</option>
+          <option value="30">30fps</option>
+        </select>
+      </label>
+      <div id="bar" class="bar hidden"><div id="barFill"></div></div>
+      <div id="exportMsg"></div>
+      <div class="row">
+        <button id="cancelBtn">閉じる</button>
+        <button id="goBtn" class="main-btn">書き出す</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+{
+  "name": "clipcut",
+  "productName": "ClipCut",
+  "version": "0.1.0",
+  "description": "ゲームクリップをサクッと編集できるMac用の動画編集アプリ",
+  "main": "main.js",
+  "author": "kukkiiKUNN",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --mac zip dmg --arm64 --publish never"
+  },
+  "dependencies": {
+    "ffmpeg-static": "^5.3.0"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.kukkiikunn.clipcut",
+    "productName": "ClipCut",
+    "files": [
+      "main.js",
+      "preload.js",
+      "exporter.js",
+      "updater.js",
+      "settings.js",
+      "src/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**"
+    ],
+    "afterPack": "build/after-pack.js",
+    "mac": {
+      "category": "public.app-category.video",
+      "identity": null,
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "ClipCut"
+    }
+  }
+}
