@@ -15,9 +15,12 @@ jobs:
     runs-on: macos-latest   # Apple Silicon のMac（最新）
     env:
       TAG: ${{ github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: コードを取ってくる
+      - name: コードを取ってくる（前のタグも見たいので全部）
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Node.jsを準備
         uses: actions/setup-node@v4
@@ -34,7 +37,25 @@ jobs:
       - name: アプリを作る
         run: npm run dist
 
+      - name: 小さいアップデート用のファイルを作る
+        run: |
+          V="${TAG#v}"
+          cp "dist/mac-arm64/ClipCut.app/Contents/Resources/app.asar" "dist/ClipCut-$V-app.asar"
+          node -e "
+            const base = 'electron-' + require('electron/package.json').version + '+ffmpeg-' + require('ffmpeg-static/package.json').version
+            require('fs').writeFileSync('dist/update.json', JSON.stringify({ version: '$V', base }))
+            console.log(base)
+          "
+
       - name: Releaseにファイルを付ける
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/*.zip dist/*.dmg --clobber
+        run: gh release upload "$TAG" dist/*.zip dist/*.dmg dist/*-app.asar dist/update.json --clobber
+
+      - name: アップデート内容が空なら、コミットの内容を書いておく
+        run: |
+          BODY=$(gh release view "$TAG" --json body --jq .body)
+          if [ -z "$BODY" ]; then
+            PREV=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+            if [ -n "$PREV" ]; then RANGE="$PREV..$TAG"; else RANGE="$TAG"; fi
+            git log --pretty=format:'%s%n%b' "$RANGE" | grep -v -E '^(Co-Authored-By|Claude-Session|$)' > notes.txt || true
+            gh release edit "$TAG" --notes-file notes.txt
+          fi

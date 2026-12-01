@@ -1,6 +1,5 @@
 // ===== 画面の動き =====
 
-const $ = (id) => document.getElementById(id)
 const player = $('player')
 
 let library = []    // 読み込んだ素材 { id, path, name, url, length, height }
@@ -550,7 +549,7 @@ function drawOverlay() {
   const canvas = $('overlay')
   const r = canvas.getBoundingClientRect()
   if (!r.width) return
-  const scale = window.devicePixelRatio || 1
+  const scale = canvas.ownerDocument.defaultView.devicePixelRatio || 1
   const W = Math.round(r.width * scale)
   const H = Math.round(r.height * scale)
   if (canvas.width !== W || canvas.height !== H) {
@@ -837,11 +836,12 @@ function busy() {
   return (
     document.body.classList.contains('at-home') ||
     !$('exportBox').classList.contains('hidden') ||
-    !$('askBox').classList.contains('hidden')
+    !$('askBox').classList.contains('hidden') ||
+    !$('aboutBox').classList.contains('hidden')
   )
 }
 
-document.addEventListener('keydown', (e) => {
+function onKey(e) {
   if (busy()) return
   if (e.metaKey || e.ctrlKey) return // ⌘のショートカットはメニューにまかせる
   const tag = e.target.tagName
@@ -872,13 +872,15 @@ document.addEventListener('keydown', (e) => {
   } else if (key === '-') {
     zoomTo(zoom / 1.25)
   }
-})
+}
+document.addEventListener('keydown', onKey)
 
 // ボタンを押したあとスペースキーで「もう一回押す」にならないように
-document.addEventListener('mouseup', (e) => {
+function blurButton(e) {
   const el = e.target.closest('button, input[type=range]')
   if (el) el.blur()
-})
+}
+document.addEventListener('mouseup', blurButton)
 
 // ===== ボタン =====
 
@@ -1019,37 +1021,160 @@ window.api.onExportProgress((p) => {
 
 // ===== アップデート =====
 
+let update = null    // 見つかったアップデート
+let myVersion = ''   // 今のバージョン
+
+function mb(bytes) {
+  return (bytes / 1048576).toFixed(1)
+}
+
+// "0.2.0" が "0.1.5" より新しい？
+function newer(a, b) {
+  const x = a.split('.').map(Number)
+  const y = b.split('.').map(Number)
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0)
+  return false
+}
+
 async function checkUpdate(byHand) {
   const r = await window.api.checkUpdate()
-  if (r.hasNew) {
-    $('updateText').textContent = `新しいバージョン v${r.version} があるよ`
+  update = r.hasNew ? r : null
+  $('version').classList.toggle('new', !!update)
+  if (update) {
+    $('updateText').textContent = `新しいバージョン v${r.version} があるよ（${mb(r.size)}MB）`
     $('updateBar').classList.remove('hidden')
   } else if (byHand) {
     toast(r.message)
   }
+  // バージョン情報の画面
+  $('aboutStatus').textContent = update
+    ? `新しいバージョン v${r.version} があるよ（ダウンロード ${mb(r.size)}MB${r.small ? '・すぐ終わるよ' : ''}）`
+    : r.message
+  $('aboutUpdateBtn').classList.toggle('hidden', !update)
 }
 
-$('updateBtn').onclick = async () => {
+async function startUpdate() {
   $('updateBtn').disabled = true
-  $('updateText').textContent = 'ダウンロード中 0%'
+  $('aboutUpdateBtn').disabled = true
   const r = await window.api.doUpdate()
   if (r.ok) {
     $('updateText').textContent = '再起動するよ…'
+    $('aboutStatus').textContent = '再起動するよ…'
   } else {
     toast(r.message)
     $('updateText').textContent = 'もう一回ためしてね'
+    $('aboutStatus').textContent = r.message
     $('updateBtn').disabled = false
+    $('aboutUpdateBtn').disabled = false
   }
 }
+$('updateBtn').onclick = startUpdate
+$('aboutUpdateBtn').onclick = startUpdate
 
-window.api.onUpdateProgress((p) => {
-  $('updateText').textContent = `ダウンロード中 ${p}%`
+window.api.onUpdateProgress(({ got, total }) => {
+  const text = `ダウンロード中 ${mb(got)} / ${mb(total)}MB`
+  $('updateText').textContent = text
+  $('aboutStatus').textContent = text
+  $('bar2').classList.remove('hidden')
+  $('barFill2').style.width = (total ? (got / total) * 100 : 0) + '%'
 })
+
+// ===== バージョン情報の画面 =====
+
+async function openAbout() {
+  $('aboutVer').textContent = 'v' + myVersion
+  $('aboutBox').classList.remove('hidden')
+  $('notesList').innerHTML = '<p class="dim small">読み込み中…</p>'
+  checkAbout()
+  drawNotes(await window.api.listReleases())
+}
+
+async function checkAbout() {
+  $('aboutStatus').textContent = '確認中…'
+  $('checkBtn').disabled = true
+  await checkUpdate(false)
+  $('checkBtn').disabled = false
+}
+
+function esc(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+// アップデート内容の文章 → 見やすい形に（「- 」で始まる行は箇条書き）
+function notesHtml(text) {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !/^(Co-Authored-By|Claude-Session|🤖|\*\*Full Changelog)/.test(l))
+  if (!lines.length) return '<p class="dim">（内容は書かれてないよ）</p>'
+  let html = ''
+  let inList = false
+  for (const l of lines) {
+    if (/^[-*] /.test(l)) {
+      if (!inList) html += '<ul>'
+      inList = true
+      html += `<li>${esc(l.slice(2))}</li>`
+    } else {
+      if (inList) html += '</ul>'
+      inList = false
+      html += `<p>${esc(l.replace(/^#+\s*/, ''))}</p>`
+    }
+  }
+  if (inList) html += '</ul>'
+  return html
+}
+
+function drawNotes(list) {
+  if (!list) {
+    $('notesList').innerHTML = '<p class="dim small">アップデート内容を読み込めなかった（ネットにつながってないかも）</p>'
+    return
+  }
+  $('notesList').innerHTML = list
+    .map((r) => {
+      const d = new Date(r.date)
+      let tag = ''
+      if (r.version === myVersion) tag = '<span class="tag">今のバージョン</span>'
+      else if (newer(r.version, myVersion)) tag = '<span class="tag">新しい</span>'
+      return `<div class="note">
+        <div class="note-head"><b>v${esc(r.version)} ${tag}</b><span class="dim small">${d.getMonth() + 1}/${d.getDate()}</span></div>
+        ${notesHtml(r.notes)}
+      </div>`
+    })
+    .join('')
+}
+
+$('version').onclick = openAbout
+$('checkBtn').onclick = checkAbout
+$('aboutClose').onclick = () => $('aboutBox').classList.add('hidden')
+
+// ===== 別ウィンドウ =====
+
+// プレビューを出し入れしたとき
+function previewMoved() {
+  const out = !!popups.preview
+  $('stageNote').classList.toggle('hidden', !out)
+  $('popPreview').textContent = out ? '⤓' : '⧉'
+  $('popPreview').title = out ? 'メインの画面に戻す' : 'プレビューを別ウィンドウに出す'
+  if (out) new popups.preview.ResizeObserver(() => drawOverlay()).observe($('screen'))
+  if (playing) player.play() // 引っ越すと止まるので、再生中ならもう一回再生
+  setTimeout(drawOverlay, 50)
+}
+
+// 道具を出し入れしたとき
+function toolsMoved() {
+  $('popTools').classList.toggle('on', !!popups.tools)
+  $('popTools').querySelector('span').textContent = popups.tools ? 'もどす' : '切り離す'
+  drawPanel()
+}
+
+$('popPreview').onclick = () => (popups.preview ? popIn('preview') : popOut('preview', $('screen'), previewMoved))
+$('backPreview').onclick = () => popIn('preview')
+$('popTools').onclick = () => (popups.tools ? popIn('tools') : popOut('tools', $('drawer'), toolsMoved))
 
 // ===== メニューから =====
 
 window.api.onMenu((name) => {
-  if (name === 'check-update') return checkUpdate(true)
+  if (name === 'check-update') return openAbout()
   if (!$('askBox').classList.contains('hidden')) return
   if (name === 'new-project') return newProject()
   if (busy()) return
@@ -1169,6 +1294,8 @@ async function openProject(p) {
 
 async function goHome() {
   pause()
+  popIn('preview')
+  popIn('tools')
   await saveNow()
   project = null
   document.body.classList.add('at-home')
@@ -1265,6 +1392,9 @@ function ask({ title, text = '', input = null, yes = 'OK', danger = false }) {
 
 setupPanel()
 
-window.api.getVersion().then((v) => ($('version').textContent = 'v' + v))
+window.api.getVersion().then((v) => {
+  myVersion = v
+  $('version').textContent = 'v' + v
+})
 drawHome()
 setTimeout(() => checkUpdate(false), 2000)

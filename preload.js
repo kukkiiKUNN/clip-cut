@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('api', {
   showFile: (filePath) => ipcRenderer.invoke('show-file', filePath),
 
   checkUpdate: () => ipcRenderer.invoke('check-update'),
+  listReleases: () => ipcRenderer.invoke('list-releases'),
   doUpdate: () => ipcRenderer.invoke('do-update'),
 
   onExportProgress: (fn) => ipcRenderer.on('export-progress', (e, p) => fn(p)),

@@ -261,14 +261,14 @@ function drawCurve(kind, c) {
 // ===== 引き出しを今の状態に合わせる =====
 
 function drawPanel() {
-  document.querySelectorAll('#rail button').forEach((b) => b.classList.toggle('on', drawerOpen && b.dataset.tool === tool))
-  $('main').classList.toggle('closed', !drawerOpen)
+  $$('#rail button[data-tool]').forEach((b) => b.classList.toggle('on', drawerOpen && b.dataset.tool === tool))
+  $('main').classList.toggle('closed', !drawerOpen || !!popups.tools) // 別ウィンドウに出てるときは、ここは閉じる
 
   const c = pickedClip()
   const needClip = (tool === 'speed' || tool === 'volume') && !c
-  document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== tool || needClip))
+  $$('.pane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== tool || needClip))
   $('needClip').classList.toggle('hidden', !needClip)
-  document.querySelectorAll('.clip-name').forEach((el) => (el.textContent = c ? c.name : ''))
+  $$('.clip-name').forEach((el) => (el.textContent = c ? c.name : ''))
 
   // エフェクト
   $('clipBlurBox').classList.toggle('hidden', !c)
@@ -292,7 +292,7 @@ function drawPanel() {
 
     const v = constValue(c, kind)
     box.querySelector('.value').textContent = showValue(kind, v)
-    if (document.activeElement !== box.querySelector('.slider')) {
+    if (!isFocused(box.querySelector('.slider'))) {
       box.querySelector('.slider').value = Math.round(toRate(kind, v) * 1000)
     }
     if (isCurve) {
@@ -411,7 +411,7 @@ function drawTextPane() {
 function fillTextForm(it) {
   const box = $('textEdit')
   box.querySelectorAll('[data-k]').forEach((el) => {
-    if (el === document.activeElement) return
+    if (isFocused(el)) return
     const k = el.dataset.k
     if (el.type === 'checkbox') el.checked = !!it[k]
     else if (el.type === 'color') el.value = it[k] || (k === 'glow' ? '#00e5ff' : '#000000')
@@ -440,10 +440,16 @@ function setupPanel() {
   buildKind('volume')
 
   // 左はしのアイコン：押したら開く、もう一回押したら閉じる
-  document.querySelectorAll('#rail button').forEach((b) => {
+  document.querySelectorAll('#rail button[data-tool]').forEach((b) => {
     b.onclick = () => {
-      if (drawerOpen && tool === b.dataset.tool) drawerOpen = false
-      else {
+      if (popups.tools) {
+        // 道具が別ウィンドウのときは、そっちを切りかえて前に出す
+        tool = b.dataset.tool
+        drawerOpen = true
+        popups.tools.focus()
+      } else if (drawerOpen && tool === b.dataset.tool) {
+        drawerOpen = false
+      } else {
         tool = b.dataset.tool
         drawerOpen = true
       }

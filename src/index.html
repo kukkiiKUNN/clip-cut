@@ -17,7 +17,7 @@
     <button id="nameBtn" class="editor-only" title="クリックで名前を変える"></button>
     <span id="saveText" class="dim editor-only"></span>
     <div class="grow"></div>
-    <div id="version" class="dim"></div>
+    <button id="version" title="バージョン情報・アップデート"></button>
     <div id="updateBar" class="update hidden">
       <span id="updateText"></span>
       <button id="updateBtn" class="small">アップデート</button>
@@ -68,6 +68,11 @@
         <button data-tool="effect" title="エフェクト（モーションブラー）">
           <svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/></svg>
           <span>エフェクト</span>
+        </button>
+        <div class="grow"></div>
+        <button id="popTools" title="道具を別ウィンドウに出す（もう一回押すと戻る）">
+          <svg viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="13" rx="2"/><path d="M9 4h11v11"/></svg>
+          <span>切り離す</span>
         </button>
       </nav>
 
@@ -130,7 +135,12 @@
 
       <!-- プレビュー -->
       <section id="stage">
+        <div id="stageNote" class="empty hidden">
+          プレビューは別ウィンドウに出てるよ<br>
+          <button id="backPreview" class="small">ここに戻す</button>
+        </div>
         <div id="screen">
+          <button id="popPreview" class="pop-btn" title="プレビューを別ウィンドウに出す">⧉</button>
           <div id="frame">
             <video id="player"></video>
             <canvas id="overlay"></canvas>
@@ -196,6 +206,25 @@
     </div>
   </div>
 
+  <!-- バージョン情報 -->
+  <div id="aboutBox" class="modal hidden">
+    <div class="card about">
+      <div class="about-head">
+        <div class="logo">Clip<span>Cut</span></div>
+        <b id="aboutVer"></b>
+      </div>
+      <div id="aboutStatus" class="dim"></div>
+      <div id="bar2" class="bar hidden"><div id="barFill2"></div></div>
+      <div class="row left">
+        <button id="checkBtn">↻ アップデートを確認</button>
+        <button id="aboutUpdateBtn" class="main-btn hidden">アップデート</button>
+      </div>
+      <div class="sub">アップデート内容</div>
+      <div id="notesList" class="notes"></div>
+      <div class="row"><button id="aboutClose">閉じる</button></div>
+    </div>
+  </div>
+
   <!-- 名前入力・確認の小さい画面 -->
   <div id="askBox" class="modal hidden">
     <div class="card">
@@ -211,6 +240,7 @@
 
   <div id="toast" class="hidden"></div>
 
+  <script src="popup.js"></script>
   <script src="curve.js"></script>
   <script src="text.js"></script>
   <script src="drawer.js"></script>

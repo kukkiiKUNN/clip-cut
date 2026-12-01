@@ -22,9 +22,28 @@ function makeWindow() {
     backgroundColor: '#0b0c10',
     titleBarStyle: 'hiddenInset',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js')
+      preload: path.join(__dirname, 'preload.js'),
+      backgroundThrottling: false // 別ウィンドウで見てるときも、再生を止めないように
     }
   })
+
+  // 別ウィンドウ（プレビュー・道具）を開けるようにする
+  win.webContents.setWindowOpenHandler(({ frameName }) => {
+    const size = frameName === 'preview' ? { width: 960, height: 600 } : { width: 340, height: 720 }
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        ...size,
+        minWidth: 280,
+        minHeight: 240,
+        backgroundColor: '#0f0f11',
+        title: frameName === 'preview' ? 'ClipCut プレビュー' : 'ClipCut 道具'
+      }
+    }
+  })
+
+  // メインのウィンドウを閉じたら、別ウィンドウもいっしょに終わる
+  win.on('closed', () => app.quit())
   win.loadFile(path.join(__dirname, 'src', 'index.html'))
 }
 
@@ -158,6 +177,7 @@ ipcMain.handle('show-file', (event, filePath) => shell.showItemInFolder(filePath
 
 // アップデート
 ipcMain.handle('check-update', () => updater.check())
+ipcMain.handle('list-releases', () => updater.list())
 
 ipcMain.handle('do-update', () => {
   return updater.install((percent) => {
