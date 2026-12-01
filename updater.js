@@ -27,8 +27,9 @@ function isNewer(a, b) {
 // 今のアプリの「土台」（これが同じなら、コードだけ入れ替えればOK）
 function myBase() {
   const ffmpegVersion = require('ffmpeg-static/package.json').version
-  const whisperVersion = require('./package.json').whisperVersion || 'none'
-  return `electron-${process.versions.electron}+ffmpeg-${ffmpegVersion}+whisper-${whisperVersion}`
+  const pkg = require('./package.json')
+  // updateFormat：アップデートの仕組みを直したら数字を上げる（古いアプリには、まるごとアップデートを使ってもらう）
+  return `electron-${process.versions.electron}+ffmpeg-${ffmpegVersion}+whisper-${pkg.whisperVersion || 'none'}+u${pkg.updateFormat || 1}`
 }
 
 async function getJson(url) {
@@ -105,15 +106,18 @@ async function download(url, savePath, onProgress) {
   const total = Number(res.headers.get('content-length')) || found.file.size || 0
   let got = 0
   const file = fs.createWriteStream(savePath)
+  let broken = null
+  file.on('error', (err) => (broken = err)) // 保存に失敗しても、アプリが落ちないように
   const reader = res.body.getReader()
   while (true) {
     const { done, value } = await reader.read()
-    if (done) break
+    if (done || broken) break
     file.write(Buffer.from(value))
     got += value.length
     onProgress({ got, total })
   }
   await new Promise((resolve) => file.end(resolve))
+  if (broken) throw broken
 }
 
 // コマンドを実行して終わるのを待つ
@@ -176,7 +180,8 @@ async function install(onProgress) {
 
     if (found.small) {
       // 小さいアップデート：app.asar だけ
-      newFile = path.join(work, 'app.asar')
+      // ※ 名前を「.asar」にすると Electron が特別あつかいして保存できないので、別の名前で保存する
+      newFile = path.join(work, 'app-new.bin')
       await download(found.file.browser_download_url, newFile, onProgress)
       if (fs.statSync(newFile).size !== found.file.size) throw new Error('ダウンロードが途中で切れたみたい')
       script = SMALL_SCRIPT

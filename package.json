@@ -52,5 +52,6 @@
       }
     ]
   },
-  "whisperVersion": "v1.9.6"
+  "whisperVersion": "v1.9.6",
+  "updateFormat": 2
 }

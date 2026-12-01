@@ -61,7 +61,7 @@ jobs:
           V="${TAG#v}"
           cp "dist/mac-arm64/ClipCut.app/Contents/Resources/app.asar" "dist/ClipCut-$V-app.asar"
           node -e "
-            const base = 'electron-' + require('electron/package.json').version + '+ffmpeg-' + require('ffmpeg-static/package.json').version + '+whisper-' + require('./package.json').whisperVersion
+            const base = 'electron-' + require('electron/package.json').version + '+ffmpeg-' + require('ffmpeg-static/package.json').version + '+whisper-' + require('./package.json').whisperVersion + '+u' + (require('./package.json').updateFormat || 1)
             require('fs').writeFileSync('dist/update.json', JSON.stringify({ version: '$V', base }))
             console.log(base)
           "
