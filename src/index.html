@@ -27,7 +27,10 @@
   <!-- 最初の画面：プロジェクト一覧 -->
   <div id="home" class="home-only">
     <div class="home-wrap">
-      <h1>プロジェクト</h1>
+      <div class="home-head">
+        <h1>プロジェクト</h1>
+        <button id="folderBtn" class="small">📁 保存フォルダを開く</button>
+      </div>
       <div id="projList">
         <div id="newBtn" class="proj new">
           <div class="plus">＋</div>
@@ -61,6 +64,37 @@
         <div id="noClip" class="empty">素材をタイムラインに入れるとここに映るよ<br><span class="dim">（ダブルクリック or ドラッグ）</span></div>
       </div>
     </section>
+
+    <!-- 右：設定パネル -->
+    <aside id="panel">
+      <div id="allBox">
+        <h2>動画全体</h2>
+        <div class="group">
+          <div class="label-row"><span>モーションブラー</span><b id="allBlurText">0</b></div>
+          <input type="range" id="allBlur" min="0" max="100" value="0">
+          <p class="dim small">※プレビューには出ないよ。書き出しでかかる</p>
+        </div>
+        <p class="dim hint">タイムラインのクリップをクリックすると、そのクリップの<br>速度・音量・エフェクトを変えられるよ</p>
+      </div>
+
+      <div id="clipBox" class="hidden">
+        <h2 id="clipTitle"></h2>
+        <div class="tabs">
+          <button data-tab="speed">速度</button>
+          <button data-tab="volume">音量</button>
+          <button data-tab="effect">エフェクト</button>
+        </div>
+        <div class="tab" id="tab-speed"></div>
+        <div class="tab" id="tab-volume"></div>
+        <div class="tab" id="tab-effect">
+          <div class="group">
+            <div class="label-row"><span>モーションブラー</span><b id="clipBlurText">0</b></div>
+            <input type="range" id="clipBlur" min="0" max="100" value="0">
+            <p class="dim small">動きのある場面がなめらかにブレるよ。<br>※プレビューには出ないよ。書き出しでかかる</p>
+          </div>
+        </div>
+      </div>
+    </aside>
   </main>
 
   <!-- 下：タイムライン -->
@@ -133,6 +167,8 @@
 
   <div id="toast" class="hidden"></div>
 
+  <script src="curve.js"></script>
+  <script src="panel.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

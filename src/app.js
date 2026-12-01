@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id)
 const player = $('player')
 
 let library = []    // 読み込んだ素材 { id, path, name, url, length, height }
-let timeline = []   // タイムラインのクリップ { id, path, name, url, length, start, end }
+let timeline = []   // タイムラインのクリップ { id, path, name, url, length, start, end, speed, volume, blur など }
 let picked = null   // 選んでいるクリップのid
 let zoom = 40       // 1秒あたり何ピクセル
 let now = 0         // 再生位置（タイムライン全体で何秒目か）
@@ -17,6 +17,7 @@ let drag = null     // マウスでドラッグ中のもの
 let exporting = false
 let project = null   // 開いているプロジェクト
 let saveTimer = null
+let thumbs = {}      // 動画ごとの静止画 { dir, step, count }
 
 const FRAME = 1 / 60 // 1コマ
 
@@ -31,8 +32,14 @@ function fmt(t) {
   return `${m}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`
 }
 
+// タイムライン上の長さ（速度を変えたぶんも入れて）
 function lenOf(c) {
-  return c.end - c.start
+  return clipLength(c)
+}
+
+// クリップの中の時間 → 元の動画で何秒目か
+function sourceTime(c, inside) {
+  return c.start + timeToU(c, inside) * (c.end - c.start)
 }
 
 function totalTime() {
@@ -84,7 +91,7 @@ function readInfo(url) {
   return new Promise((resolve) => {
     const v = document.createElement('video')
     v.preload = 'metadata'
-    v.onloadedmetadata = () => resolve({ length: v.duration, height: v.videoHeight })
+    v.onloadedmetadata = () => resolve({ length: v.duration, width: v.videoWidth, height: v.videoHeight })
     v.onerror = () => resolve({ length: 0, height: 0 })
     v.src = url
   })
@@ -107,7 +114,7 @@ async function addFiles(paths, toTimeline = false, at = null) {
         toast(`「${name}」は読み込めない形式みたい`)
         continue
       }
-      item = { id: nextId++, path: p, name, url, length: info.length, height: info.height }
+      item = { id: nextId++, path: p, name, url, length: info.length, width: info.width, height: info.height }
       library.push(item)
     }
     if (toTimeline) {
@@ -150,6 +157,7 @@ function addToTimeline(item, at = null) {
     name: item.name,
     url: item.url,
     length: item.length,
+    ratio: item.width && item.height ? item.width / item.height : 16 / 9,
     start: 0,
     end: item.length
   }
@@ -188,6 +196,7 @@ function redo() {
 // タイムラインが変わったら呼ぶ
 function changed() {
   drawTimeline()
+  drawPanel()
   seek(Math.min(now, totalTime()))
   saveSoon()
 }
@@ -204,9 +213,14 @@ function split() {
     return
   }
   save()
-  const cut = c.start + spot.inside
+  const u = timeToU(c, spot.inside)
+  const cut = sourceTime(c, spot.inside)
   const a = { ...c, id: nextId++, end: cut }
   const b = { ...c, id: nextId++, start: cut }
+  // カーブも2つに分ける
+  for (const key of ['speedCurve', 'volumeCurve']) {
+    if (c[key]) [a[key], b[key]] = splitPoints(c[key], u)
+  }
   timeline.splice(spot.index, 1, a, b)
   picked = b.id
   changed()
@@ -259,7 +273,14 @@ async function showFrame() {
   const clip = timeline[spot.index]
   current = spot.index
   await loadInto(clip)
-  player.currentTime = clip.start + spot.inside
+  player.currentTime = sourceTime(clip, spot.inside)
+  setSound(clip, timeToU(clip, spot.inside))
+}
+
+// プレビューの速さと音量（u = クリップのどのへんか）
+function setSound(c, u) {
+  player.playbackRate = clamp(speedAt(c, u), 0.0625, 16)
+  player.volume = clamp(volumeAt(c, u), 0, 1)
 }
 
 async function seek(t) {
@@ -291,7 +312,8 @@ async function tick() {
   const clip = timeline[current]
   if (!clip) return pause()
 
-  if (player.currentTime >= clip.end - 0.005 || player.ended) {
+  const u = (player.currentTime - clip.start) / (clip.end - clip.start)
+  if (u >= 0.999 || player.currentTime >= clip.end - 0.005 || player.ended) {
     if (current >= timeline.length - 1) {
       now = totalTime()
       pause()
@@ -303,9 +325,11 @@ async function tick() {
     now = startOf(current)
     await loadInto(next)
     player.currentTime = next.start
+    setSound(next, 0)
     if (playing) player.play()
   } else {
-    now = startOf(current) + (player.currentTime - clip.start)
+    now = startOf(current) + uToTime(clip, clamp(u, 0, 1))
+    setSound(clip, clamp(u, 0, 1))
   }
   drawPlayhead()
   followPlayhead()
@@ -339,11 +363,13 @@ function drawTimeline() {
     el.style.setProperty('--hue', colorOf(c.path))
     el.dataset.index = i
     el.innerHTML = `
+      <div class="strip"></div>
       <div class="hand left" data-side="left"></div>
       <div class="label"><b></b><span></span></div>
       <div class="hand right" data-side="right"></div>`
     el.querySelector('b').textContent = c.name
-    el.querySelector('span').textContent = fmt(lenOf(c))
+    el.querySelector('span').innerHTML = fmt(lenOf(c)) + badges(c)
+    drawStrip(el.querySelector('.strip'), c, w)
     track.appendChild(el)
     x += w
   })
@@ -353,6 +379,44 @@ function drawTimeline() {
   $('undoBtn').disabled = !past.length
   $('redoBtn').disabled = !future.length
   drawPlayhead()
+}
+
+// クリップについている設定の小さいラベル
+function badges(c) {
+  let html = ''
+  if (c.speedCurve) html += '<i class="badge">速度カーブ</i>'
+  else if ((c.speed || 1) !== 1) html += `<i class="badge">${c.speed}x</i>`
+  if (c.volumeCurve) html += '<i class="badge">音量カーブ</i>'
+  else if (c.volume === 0) html += '<i class="badge">🔇</i>'
+  else if (c.volume !== undefined && c.volume !== 1) html += `<i class="badge">🔊${Math.round(c.volume * 100)}%</i>`
+  if (c.blur) html += '<i class="badge">ブラー</i>'
+  return html
+}
+
+// クリップの中に静止画を並べる
+function drawStrip(strip, c, width) {
+  const info = thumbs[c.path]
+  if (info === undefined) {
+    // まだ作ってない → 作ってもらう（できたら描き直す）
+    thumbs[c.path] = 'making'
+    window.api.makeThumbs(c.path, c.length).then((result) => {
+      thumbs[c.path] = result
+      drawTimeline()
+    })
+    return
+  }
+  if (!info || info === 'making') return
+
+  const tileW = 92 * (c.ratio || 16 / 9) // 1枚の幅
+  const count = Math.min(300, Math.ceil(width / tileW))
+  let html = ''
+  for (let k = 0; k < count; k++) {
+    const inside = Math.min(((k + 0.5) * tileW) / zoom, lenOf(c))
+    const n = clamp(Math.floor(sourceTime(c, inside) / info.step) + 1, 1, info.count)
+    const file = info.dir + '/' + String(n).padStart(5, '0') + '.jpg'
+    html += `<img src="${window.api.toUrl(file)}" style="width:${tileW}px">`
+  }
+  strip.innerHTML = html
 }
 
 // 目盛り
@@ -370,6 +434,7 @@ function drawRuler(width) {
 function drawPlayhead() {
   $('playhead').style.left = now * zoom + 'px'
   $('timeText').textContent = `${fmt(now)} / ${fmt(totalTime())}`
+  drawPanelHead()
 }
 
 function zoomTo(z) {
@@ -421,14 +486,21 @@ $('inner').addEventListener('mousedown', (e) => {
     picked = c.id
     drag = { type: 'trim', i, side: e.target.dataset.side, x0: e.clientX, start: c.start, end: c.end }
     drawTimeline()
+    drawPanel()
   } else if (clipEl) {
     // クリップをつかんだ → 選ぶ（動かしたら並べ替え）
     const i = Number(clipEl.dataset.index)
     picked = timeline[i].id
     drag = { type: 'move', i, x0: e.clientX, moved: false }
     drawTimeline()
+    drawPanel()
   } else {
-    // 何もないところ → 再生位置を動かす
+    // 何もないところ → 再生位置を動かす（選ぶのはやめる）
+    if (e.target.closest('#track') || e.target.id === 'inner') {
+      picked = null
+      drawTimeline()
+      drawPanel()
+    }
     drag = { type: 'seek' }
     seek(xOnTrack(e) / zoom)
   }
@@ -443,7 +515,8 @@ window.addEventListener('mousemove', (e) => {
 
   if (drag.type === 'trim') {
     const c = timeline[drag.i]
-    const move = (e.clientX - drag.x0) / zoom
+    // マウスが動いた分（速度を変えてるクリップは、その速さのぶん多めに動かす）
+    const move = ((e.clientX - drag.x0) / zoom) * speedAt(c, drag.side === 'left' ? 0 : 1)
     if (drag.side === 'left') {
       c.start = clamp(drag.start + move, 0, c.end - 0.1)
       now = startOf(drag.i)
@@ -579,8 +652,9 @@ document.addEventListener('keydown', (e) => {
 })
 
 // ボタンを押したあとスペースキーで「もう一回押す」にならないように
-document.querySelectorAll('button, input[type=range]').forEach((el) => {
-  el.addEventListener('mouseup', () => el.blur())
+document.addEventListener('mouseup', (e) => {
+  const el = e.target.closest('button, input[type=range]')
+  if (el) el.blur()
 })
 
 // ===== ボタン =====
@@ -598,6 +672,7 @@ $('sizeSel').onchange = saveSoon
 $('fpsSel').onchange = saveSoon
 $('backBtn').onclick = goHome
 $('newBtn').onclick = newProject
+$('folderBtn').onclick = () => window.api.openHome()
 $('nameBtn').onclick = async () => {
   const name = await ask({ title: 'プロジェクトの名前', input: project.name })
   if (!name) return
@@ -638,8 +713,17 @@ $('goBtn').onclick = async () => {
   $('exportMsg').innerHTML = ''
   $('barFill').style.width = '0%'
 
-  const clips = timeline.map((c) => ({ path: c.path, start: c.start, end: c.end }))
-  const options = { size: $('sizeSel').value, fps: Number($('fpsSel').value) }
+  const clips = timeline.map((c) => ({
+    path: c.path,
+    start: c.start,
+    end: c.end,
+    speed: c.speed,
+    speedCurve: c.speedCurve,
+    volume: c.volume,
+    volumeCurve: c.volumeCurve,
+    blur: c.blur
+  }))
+  const options = { size: $('sizeSel').value, fps: Number($('fpsSel').value), blur: allBlur }
 
   $('bar').classList.remove('hidden')
   const result = await window.api.exportVideo(clips, options)
@@ -735,9 +819,13 @@ function projectData() {
     name: project.name,
     createdAt: project.createdAt,
     updatedAt: Date.now(),
-    library: library.map((x) => ({ path: x.path, name: x.name, length: x.length, height: x.height })),
-    timeline: timeline.map((c) => ({ path: c.path, name: c.name, length: c.length, start: c.start, end: c.end })),
+    library: library.map((x) => ({ path: x.path, name: x.name, length: x.length, width: x.width, height: x.height })),
+    timeline: timeline.map((c) => {
+      const { id, url, ...rest } = c // id と url は保存しなくていい
+      return rest
+    }),
     zoom,
+    blur: allBlur,
     size: $('sizeSel').value,
     fps: $('fpsSel').value
   }
@@ -785,6 +873,7 @@ async function openProject(p) {
   library = (p.library || []).map((x) => ({ ...x, id: nextId++, url: window.api.toUrl(x.path) }))
   timeline = (p.timeline || []).map((c) => ({ ...c, id: nextId++, url: window.api.toUrl(c.path) }))
   zoom = p.zoom || 40
+  allBlur = p.blur || 0
   $('zoom').value = zoom
   $('sizeSel').value = p.size || '1080'
   $('fpsSel').value = p.fps || '60'
@@ -800,6 +889,7 @@ async function openProject(p) {
   document.body.classList.remove('at-home')
   drawLibrary()
   drawTimeline()
+  drawPanel()
   seek(0)
 
   const missing = await window.api.missingFiles(library.map((x) => x.path))
@@ -823,7 +913,7 @@ async function drawHome() {
   for (const p of list) {
     const clips = p.timeline || []
     const first = clips[0] || (p.library || [])[0]
-    const total = clips.reduce((sum, c) => sum + c.end - c.start, 0)
+    const total = clips.reduce((sum, c) => sum + clipLength(c), 0)
 
     const el = document.createElement('div')
     el.className = 'proj'
@@ -901,6 +991,8 @@ function ask({ title, text = '', input = null, yes = 'OK', danger = false }) {
 }
 
 // ===== スタート =====
+
+setupPanel()
 
 window.api.getVersion().then((v) => ($('version').textContent = 'v' + v))
 drawHome()

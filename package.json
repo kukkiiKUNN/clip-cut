@@ -25,6 +25,8 @@
       "preload.js",
       "exporter.js",
       "updater.js",
+      "projects.js",
+      "thumbs.js",
       "settings.js",
       "src/**/*",
       "package.json"

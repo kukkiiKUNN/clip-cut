@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('api', {
   saveProjectNow: (data) => ipcRenderer.sendSync('save-project-now', data),
   deleteProject: (id) => ipcRenderer.invoke('delete-project', id),
   missingFiles: (paths) => ipcRenderer.invoke('missing-files', paths),
+  openHome: () => ipcRenderer.invoke('open-home'),
+  makeThumbs: (file, length) => ipcRenderer.invoke('make-thumbs', file, length),
 
   // ファイルの場所 → <video>で読める形に
   // （日本語やスペース、# が入った名前でも大丈夫なように変換）
