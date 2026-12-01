@@ -4,6 +4,7 @@
 const { spawn } = require('child_process')
 const fs = require('fs')
 const curve = require('./src/curve')
+const look = require('./src/look')
 
 // ffmpegの場所（アプリにしたときは app.asar.unpacked の中にある）
 let ffmpeg = process.env.CLIPCUT_FFMPEG || require('ffmpeg-static')
@@ -114,55 +115,110 @@ function audioSpeed(c, i) {
   return text
 }
 
+// ===== 1つのクリップの映像 =====
+// 背景（黒・ぼかし・色）の上に、変形した動画をのせて、エフェクトをかける
+function clipVideo(c, i, W, H, fps, bg) {
+  const len = num(curve.clipLength(c))
+  let f = ''
+
+  // 速度・コマ数・クリップごとのブラー
+  let src = `[${i}:v]setpts=PTS-STARTPTS`
+  if (c.speedCurve || (c.speed || 1) !== 1) src += `,setpts='(${speedExpr(c)})/TB'`
+  src += `,fps=${fps}`
+  if (blurFrames(c.blur) > 1) src += `,tmix=frames=${blurFrames(c.blur)}`
+
+  // 背景
+  if (bg.type === 'blur') {
+    f += `${src},split[s${i}][g${i}];`
+    f += `[g${i}]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=${Math.round(Math.min(W, H) / 20)}:2,setsar=1[b${i}];`
+  } else {
+    f += `${src}[s${i}];`
+    const color = bg.type === 'color' ? (bg.color || '#000000').replace('#', '0x') : '0x000000'
+    f += `color=c=${color}:s=${W}x${H}:r=${fps}:d=${len}[b${i}];`
+  }
+
+  // 動画を枠にぴったりの大きさにして、回転 → 大きさ → 場所
+  const fit = look.fitSize(c.ratio || 16 / 9, W, H)
+  const ex = look.effectExpr(c, 't')
+  const r = look.keyExpr(c, 'r', 't')
+  const s = `(${look.keyExpr(c, 's', 't')})*${ex.zoom}`
+  const x = `(${look.keyExpr(c, 'x', 't')}+${ex.dx})`
+  const y = `(${look.keyExpr(c, 'y', 't')}+${ex.dy})`
+  f += `[s${i}]scale=${fit.w}:${fit.h},setsar=1,format=rgba`
+  if (r !== '0') f += `,rotate=a='(${r})*PI/180':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)'`
+  f += `,scale=w='max(2,iw*${s})':h='max(2,ih*${s})':eval=frame[f${i}];`
+  f += `[b${i}][f${i}]overlay=x='${x}*W-w/2':y='${y}*H-h/2':eval=frame:shortest=1`
+
+  // 見た目のエフェクト
+  const e = c.effect || {}
+  const k = (e.power === undefined ? 60 : e.power) / 100
+  if (e.type === 'glitch') f += `,rgbashift=rh=${Math.round(W * 0.008 * k)}:bh=${-Math.round(W * 0.008 * k)}`
+  if (e.type === 'vignette') f += `,vignette=angle=${num((Math.PI / 3) * k)}`
+  if (e.type === 'flash') f += `,fade=t=in:st=0:d=${num(0.1 + 0.5 * k)}:color=white`
+
+  f += `,format=yuv420p,fps=${fps},settb=AVTB,trim=duration=${len}[v${i}];`
+  return f
+}
+
+// ===== 1つのクリップの音 =====
+function clipAudio(c, i, sound) {
+  const len = num(curve.clipLength(c))
+  if (!sound) return `anullsrc=r=48000:cl=stereo,atrim=0:${len}[a${i}];`
+  let f = `[${i}:a]asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo`
+  if (c.volumeCurve) f += `,volume='${volumeExpr(c)}':eval=frame`
+  else if (c.volume !== undefined && c.volume !== 1) f += `,volume=${num(c.volume)}`
+  f += `[x${i}];`
+  f += audioSpeed(c, i)
+  f += `[y${i}]apad,atrim=0:${len},asetpts=PTS-STARTPTS[a${i}];`
+  return f
+}
+
 // ffmpegに渡す命令を作る
 function makeArgs(clips, sounds, options, savePath, encoder) {
-  const [w, h] = SIZES[options.size] || SIZES['1080']
+  const { W, H } = look.canvasSize(options.ratio || '16:9', options.size || '1080')
   const fps = options.fps || 60
+  const bg = options.bg || { type: 'black' }
+  const texts = options.texts || []
+  const audios = options.audios || []
   const args = ['-y', '-hide_banner']
 
-  // 入力：-ss で切り始め、-t で長さ（これで長い動画でも速い）
+  // 入力：動画（-ss で切り始め、-t で長さ）→ テキスト → BGM・効果音
   for (const c of clips) {
     args.push('-ss', c.start.toFixed(3), '-t', (c.end - c.start).toFixed(3), '-i', c.path)
   }
-  // テキスト（画面で作った透明な画像の連番）
-  const texts = options.texts || []
-  for (const t of texts) {
-    args.push('-f', 'concat', '-safe', '0', '-i', t.list)
-  }
+  for (const t of texts) args.push('-f', 'concat', '-safe', '0', '-i', t.list)
+  for (const a of audios) args.push('-ss', a.from.toFixed(3), '-t', (a.to - a.from).toFixed(3), '-i', a.path)
 
   let filter = ''
-  let join = ''
   clips.forEach((c, i) => {
-    const len = num(curve.clipLength(c)) // 速度を変えたあとの長さ
-
-    // 映像
-    let video = `[${i}:v]setpts=PTS-STARTPTS`
-    if (c.speedCurve || (c.speed || 1) !== 1) video += `,setpts='(${speedExpr(c)})/TB'`
-    video += `,fps=${fps}`
-    if (blurFrames(c.blur) > 1) video += `,tmix=frames=${blurFrames(c.blur)}`
-    video += `,scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v${i}];`
-    filter += video
-
-    // 音
-    if (sounds[i]) {
-      let sound = `[${i}:a]asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo`
-      if (c.volumeCurve) sound += `,volume='${volumeExpr(c)}':eval=frame`
-      else if (c.volume !== undefined && c.volume !== 1) sound += `,volume=${num(c.volume)}`
-      filter += sound + `[x${i}];`
-      filter += audioSpeed(c, i)
-      filter += `[y${i}]apad,atrim=0:${len}[a${i}];`
-    } else {
-      filter += `anullsrc=r=48000:cl=stereo,atrim=0:${len}[a${i}];`
-    }
-    join += `[v${i}][a${i}]`
+    filter += clipVideo(c, i, W, H, fps, bg)
+    filter += clipAudio(c, i, sounds[i])
   })
 
-  filter += `${join}concat=n=${clips.length}:v=1:a=1[m0][outa]`
-  let now = 'm0' // 今の映像の名前（つなぐたびに m1, m2… と変わる）
+  // クリップをつなぐ（トランジションがあれば重ねる、なければそのまま）
+  let v = 'v0'
+  let a = 'a0'
+  let time = curve.clipLength(clips[0]) // ここまでの長さ
+  for (let i = 1; i < clips.length; i++) {
+    const c = clips[i]
+    const d = c.td || 0
+    if (d > 0) {
+      filter += `[${v}][v${i}]xfade=transition=${c.ttype}:duration=${num(d)}:offset=${num(time - d)}[vj${i}];`
+      filter += `[${a}][a${i}]acrossfade=d=${num(d)}[aj${i}];`
+    } else {
+      filter += `[${v}][v${i}]concat=n=2:v=1:a=0[vj${i}];`
+      filter += `[${a}][a${i}]concat=n=2:v=0:a=1[aj${i}];`
+    }
+    v = `vj${i}`
+    a = `aj${i}`
+    time += curve.clipLength(c) - d
+  }
+
+  let now = v // 今の映像の名前（つなぐたびに m1, m2… と変わる）
   let count = 0
   const step = (text) => {
     count++
-    filter += `;[${now}]${text}[m${count}]`
+    filter += `[${now}]${text}[m${count}];`
     now = 'm' + count
   }
 
@@ -172,17 +228,38 @@ function makeArgs(clips, sounds, options, savePath, encoder) {
   // テキストを上にのせる（出る時間までずらして重ねる）
   texts.forEach((t, j) => {
     const n = clips.length + j
-    filter += `;[${n}:v]format=rgba,setpts=PTS-STARTPTS+${num(t.start)}/TB[t${j}]`
+    filter += `[${n}:v]format=rgba,setpts=PTS-STARTPTS+${num(t.start)}/TB[t${j}];`
     step(`[t${j}]overlay=0:0:eof_action=pass`)
   })
-  filter += `;[${now}]format=yuv420p[outv]`
+  filter += `[${now}]format=yuv420p[outv];`
+
+  // BGM・効果音をまぜる
+  if (audios.length) {
+    let mix = `[${a}]`
+    audios.forEach((au, j) => {
+      const n = clips.length + texts.length + j
+      const len = au.to - au.from
+      const delay = Math.round(au.start * 1000)
+      let one = `[${n}:a]asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo,volume=${num(au.volume === undefined ? 1 : au.volume)}`
+      if (au.fadeIn > 0) one += `,afade=t=in:d=${num(au.fadeIn)}`
+      if (au.fadeOut > 0) one += `,afade=t=out:st=${num(Math.max(0, len - au.fadeOut))}:d=${num(au.fadeOut)}`
+      one += `,adelay=${delay}|${delay}[bgm${j}];`
+      filter += one
+      mix += `[bgm${j}]`
+    })
+    filter += `${mix}amix=inputs=${audios.length + 1}:duration=first:normalize=0[outa]`
+  } else {
+    filter += `[${a}]anull[outa]`
+  }
 
   args.push('-filter_complex', filter, '-map', '[outv]', '-map', '[outa]')
 
   if (encoder === 'mac') {
     // Macのハードウェアで速くエンコード
     const rate = BITRATES[options.size] || 16
-    args.push('-c:v', 'h264_videotoolbox', '-b:v', rate + 'M', '-maxrate', rate * 1.5 + 'M')
+    const more = (W * H) / (Number(options.size) * Number(options.size) * (16 / 9)) // 縦長などで画素が多いぶん
+    const r = Math.round(rate * Math.max(1, more))
+    args.push('-c:v', 'h264_videotoolbox', '-b:v', r + 'M', '-maxrate', r * 1.5 + 'M')
   } else {
     // 予備：ソフトウェアでエンコード（遅いけど確実）
     args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20')
@@ -221,7 +298,7 @@ async function run(clips, options, savePath, onProgress) {
   if (!clips.length) return { ok: false, message: 'タイムラインが空っぽだよ' }
   stopped = false
 
-  const total = clips.reduce((sum, c) => sum + curve.clipLength(c), 0)
+  const total = options.total || clips.reduce((sum, c) => sum + curve.clipLength(c), 0)
   const sounds = []
   for (const c of clips) sounds.push(await hasSound(c.path))
 
@@ -244,9 +321,28 @@ async function run(clips, options, savePath, onProgress) {
   return { ok: true, path: savePath }
 }
 
+// 音だけを書き出す（自動字幕用：16kHz・モノラル・wav）
+async function audioOnly(clips, savePath) {
+  const sounds = []
+  for (const c of clips) sounds.push(await hasSound(c.path))
+  const args = ['-y', '-hide_banner']
+  for (const c of clips) args.push('-ss', c.start.toFixed(3), '-t', (c.end - c.start).toFixed(3), '-i', c.path)
+  let filter = ''
+  clips.forEach((c, i) => (filter += clipAudio(c, i, sounds[i])))
+  let a = 'a0'
+  for (let i = 1; i < clips.length; i++) {
+    const d = clips[i].td || 0
+    filter += d > 0 ? `[${a}][a${i}]acrossfade=d=${num(d)}[aj${i}];` : `[${a}][a${i}]concat=n=2:v=0:a=1[aj${i}];`
+    a = `aj${i}`
+  }
+  filter += `[${a}]anull[aout]`
+  args.push('-filter_complex', filter, '-map', '[aout]', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', savePath)
+  return runFfmpeg(args, 1e9, () => {})
+}
+
 function stop() {
   stopped = true
   if (job) job.kill('SIGKILL')
 }
 
-module.exports = { run, stop, makeArgs, ffmpeg, blurFrames }
+module.exports = { run, stop, makeArgs, audioOnly, ffmpeg, blurFrames }

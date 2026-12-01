@@ -27,7 +27,8 @@ function isNewer(a, b) {
 // 今のアプリの「土台」（これが同じなら、コードだけ入れ替えればOK）
 function myBase() {
   const ffmpegVersion = require('ffmpeg-static/package.json').version
-  return `electron-${process.versions.electron}+ffmpeg-${ffmpegVersion}`
+  const whisperVersion = require('./package.json').whisperVersion || 'none'
+  return `electron-${process.versions.electron}+ffmpeg-${ffmpegVersion}+whisper-${whisperVersion}`
 }
 
 async function getJson(url) {

@@ -1,6 +1,11 @@
 // ===== 画面の動き =====
 
-const player = $('player')
+// プレビューのプレイヤーは2つ（トランジションのとき、前のクリップと次のクリップを同時に見せる）
+const A = { layer: $('layerA'), video: $('player'), media: { url: '', offset: 0 }, clip: null, on: false }
+const B = { layer: $('layerB'), video: $('player2'), media: { url: '', offset: 0 }, clip: null, on: false }
+let main = A // 今のクリップ
+let back = B // 前のクリップ（トランジション中だけ）
+let player = main.video
 
 let library = []    // 読み込んだ素材 { id, path, name, url, length, height }
 let timeline = []   // タイムラインのクリップ { id, path, name, url, length, start, end, speed, volume, blur など }
@@ -22,7 +27,13 @@ let pickedText = null // 選んでいるテキストのid
 let proxies = {}     // ブラー付きプレビュー動画 { 'making' か ファイルの場所 }
 let waiting = {}     // これから作るブラー付きプレビュー
 let proxyTimer = null
-let media = { url: '', offset: 0 } // 今プレイヤーに入っている動画
+let audios = []      // BGM・効果音 { id, path, name, length, from, to, start, volume, fadeIn, fadeOut }
+let pickedAudio = null // 選んでいる音のid
+let audioEls = {}    // 音を鳴らす部品（idごと）
+let ratio = '16:9'   // 動画の比率
+let bg = { type: 'black', color: '#000000' } // 背景
+let highlights = []  // ハイライト { t, level }
+let snapOn = true    // スナップ（ピタッとくっつく）
 
 const FRAME = 1 / 60 // 1コマ
 
@@ -47,27 +58,32 @@ function sourceTime(c, inside) {
   return c.start + timeToU(c, inside) * (c.end - c.start)
 }
 
-function totalTime() {
-  return timeline.reduce((sum, c) => sum + lenOf(c), 0)
+// i番目のクリップの前にあるトランジションの長さ（そのぶん前のクリップと重なる）
+function transDur(i) {
+  const c = timeline[i]
+  if (i <= 0 || !c || !c.trans || c.trans.type === 'none') return 0
+  return Math.min(c.trans.dur, lenOf(c) * 0.45, lenOf(timeline[i - 1]) * 0.45)
 }
 
 // i番目のクリップが始まる時間
 function startOf(i) {
   let sum = 0
-  for (let k = 0; k < i; k++) sum += lenOf(timeline[k])
+  for (let k = 0; k < i; k++) sum += lenOf(timeline[k]) - transDur(k + 1)
   return sum
 }
 
-// タイムラインのt秒目は、何番目のクリップの何秒目？
+function totalTime() {
+  const n = timeline.length
+  return n ? startOf(n - 1) + lenOf(timeline[n - 1]) : 0
+}
+
+// タイムラインのt秒目は、何番目のクリップの何秒目？（重なってるときは後ろのクリップ）
 function spotAt(t) {
-  let sum = 0
-  for (let i = 0; i < timeline.length; i++) {
-    const len = lenOf(timeline[i])
-    if (t < sum + len) return { index: i, inside: t - sum }
-    sum += len
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    const s = startOf(i)
+    if (t >= s || i === 0) return { index: i, inside: clamp(t - s, 0, lenOf(timeline[i])) }
   }
-  const last = timeline.length - 1
-  return { index: last, inside: last >= 0 ? lenOf(timeline[last]) : 0 }
+  return { index: -1, inside: 0 }
 }
 
 // ファイルごとに色を決める
@@ -120,7 +136,12 @@ async function addFiles(paths, toTimeline = false, at = null) {
         continue
       }
       item = { id: nextId++, path: p, name, url, length: info.length, width: info.width, height: info.height }
+      item.audio = !info.width // 映像がない = 音だけのファイル
       library.push(item)
+    }
+    if (item.audio) {
+      if (toTimeline) addAudio(item)
+      continue
     }
     if (toTimeline) {
       addToTimeline(item, at)
@@ -134,7 +155,7 @@ async function addFiles(paths, toTimeline = false, at = null) {
 function drawLibrary() {
   const list = $('libList')
   list.innerHTML = ''
-  for (const item of library) {
+  for (const item of library.filter((x) => !x.audio)) {
     const card = document.createElement('div')
     card.className = 'card'
     card.draggable = true
@@ -151,7 +172,29 @@ function drawLibrary() {
     card.ondragstart = (e) => e.dataTransfer.setData('clipcut/item', String(item.id))
     list.appendChild(card)
   }
-  $('libEmpty').classList.toggle('hidden', library.length > 0)
+  $('libEmpty').classList.toggle('hidden', library.some((x) => !x.audio))
+  drawAudioList()
+}
+
+// 音を再生位置に入れる
+function addAudio(item) {
+  save()
+  const a = {
+    id: nextId++,
+    path: item.path,
+    name: item.name,
+    length: item.length,
+    from: 0,
+    to: item.length,
+    start: snap(now, null),
+    volume: 1,
+    fadeIn: 0,
+    fadeOut: 0
+  }
+  audios.push(a)
+  pickedAudio = a.id
+  focusAudio()
+  changed()
 }
 
 function addToTimeline(item, at = null) {
@@ -180,13 +223,23 @@ function addToTimeline(item, at = null) {
 
 // 今の状態をまるごと文字にする（クリップとテキスト）
 function snapshot() {
-  return JSON.stringify({ timeline, texts })
+  return JSON.stringify({ timeline, texts, audios, ratio, bg })
 }
 
 function restore(text) {
   const data = JSON.parse(text)
   timeline = data.timeline
   texts = data.texts
+  audios = data.audios
+  ratio = data.ratio
+  bg = data.bg
+  applyRatio()
+}
+
+// 比率を画面のプレビューに反映
+function applyRatio() {
+  const r = RATIOS[ratio] || RATIOS['16:9']
+  $('frame').style.setProperty('--ar', r.w / r.h)
 }
 
 function save() {
@@ -248,6 +301,7 @@ function split() {
 // 選んでるクリップを消す（後ろのクリップは前につめる）
 function remove() {
   if (pickedText !== null) return removeText()
+  if (pickedAudio !== null) return removeAudio()
   const i = timeline.findIndex((c) => c.id === picked)
   if (i < 0) {
     toast('消したいクリップをクリックで選んでね')
@@ -320,53 +374,86 @@ function blurChanged() {
   drawBusy()
 }
 
-// プレイヤーに動画を入れる
-function loadInto(m) {
-  media = m
+// プレイヤー（A か B）に動画を入れる
+function loadInto(P, m) {
+  P.media = m
+  const v = P.video
   return new Promise((resolve) => {
-    if (player.dataset.path === m.url) {
-      if (player.readyState >= 1) return resolve()
-      player.addEventListener('loadedmetadata', () => resolve(), { once: true })
+    if (v.dataset.path === m.url) {
+      if (v.readyState >= 1) return resolve()
+      v.addEventListener('loadedmetadata', () => resolve(), { once: true })
       return
     }
-    player.dataset.path = m.url
-    player.addEventListener('loadedmetadata', () => resolve(), { once: true })
-    player.src = m.url
+    v.dataset.path = m.url
+    v.addEventListener('loadedmetadata', () => resolve(), { once: true })
+    v.src = m.url
   })
+}
+
+// プレイヤーを、クリップ c の inside 秒目に合わせる
+async function putClip(P, c, inside) {
+  await loadInto(P, mediaOf(c))
+  P.clip = c
+  P.video.currentTime = sourceTime(c, inside) - P.media.offset
+  setSound(P, c, timeToU(c, inside))
 }
 
 // 今の再生位置の映像を出す
 async function showFrame() {
   if (!timeline.length) {
-    player.pause()
-    player.removeAttribute('src')
-    player.dataset.path = ''
-    player.load()
-    media = { url: '', offset: 0 }
+    for (const P of [A, B]) {
+      P.video.pause()
+      P.video.removeAttribute('src')
+      P.video.dataset.path = ''
+      P.video.load()
+      P.clip = null
+      P.on = false
+    }
     current = -1
     $('noClip').classList.remove('hidden')
+    drawLayers()
     return
   }
   $('noClip').classList.add('hidden')
   const spot = spotAt(now)
-  const clip = timeline[spot.index]
   current = spot.index
-  await loadInto(mediaOf(clip))
-  player.currentTime = sourceTime(clip, spot.inside) - media.offset
-  setSound(clip, timeToU(clip, spot.inside))
+  main.on = true
+  await putClip(main, timeline[current], spot.inside)
+
+  // トランジション中なら、前のクリップも出す
+  const d = transDur(current)
+  if (d > 0 && spot.inside < d) {
+    const prev = timeline[current - 1]
+    back.on = true
+    await putClip(back, prev, lenOf(prev) - d + spot.inside)
+  } else {
+    back.on = false
+    back.video.pause()
+  }
+  drawLayers()
 }
 
-// プレビューの速さと音量（u = クリップのどのへんか）
-function setSound(c, u) {
-  player.playbackRate = clamp(speedAt(c, u), 0.0625, 16)
-  player.volume = clamp(volumeAt(c, u), 0, 1)
+// 速さと音量（u = クリップのどのへんか 0〜1）
+function setSound(P, c, u) {
+  P.video.playbackRate = clamp(speedAt(c, u), 0.0625, 16)
+  P.video.volume = clamp(volumeAt(c, u), 0, 1)
+}
+
+// プレイヤーが、クリップのどのへんを再生してるか（0〜1）
+function uOf(P) {
+  const c = P.clip
+  return clamp((P.video.currentTime + P.media.offset - c.start) / (c.end - c.start), 0, 1)
 }
 
 async function seek(t) {
   now = clamp(t, 0, totalTime())
   drawPlayhead()
   await showFrame()
-  if (playing) player.play()
+  if (playing) {
+    main.video.play()
+    if (back.on) back.video.play()
+  }
+  syncAudios()
 }
 
 async function play() {
@@ -375,45 +462,191 @@ async function play() {
   playing = true
   $('playBtn').textContent = '❚❚'
   await showFrame()
-  player.play()
+  main.video.play()
+  if (back.on) back.video.play()
+  syncAudios()
   requestAnimationFrame(tick)
 }
 
 function pause() {
   playing = false
-  player.pause()
+  A.video.pause()
+  B.video.pause()
+  for (const el of Object.values(audioEls)) el.pause()
   $('playBtn').textContent = '▶'
 }
 
-// 再生中ずっと動く：クリップの終わりに来たら次へ
+// 再生中ずっと動く
 async function tick() {
   if (!playing) return
-  const clip = timeline[current]
-  if (!clip) return pause()
+  const c = timeline[current]
+  if (!c || !main.clip) return pause()
 
-  const source = player.currentTime + media.offset // 元の動画で何秒目か
-  const u = (source - clip.start) / (clip.end - clip.start)
-  if (u >= 0.999 || source >= clip.end - 0.005 || player.ended) {
-    if (current >= timeline.length - 1) {
-      now = totalTime()
-      pause()
-      drawPlayhead()
-      return
-    }
-    current++
-    const next = timeline[current]
-    now = startOf(current)
-    await loadInto(mediaOf(next))
-    player.currentTime = next.start - media.offset
-    setSound(next, 0)
-    if (playing) player.play()
-  } else {
-    now = startOf(current) + uToTime(clip, clamp(u, 0, 1))
-    setSound(clip, clamp(u, 0, 1))
+  const u = uOf(main)
+  now = startOf(current) + uToTime(c, u)
+  setSound(main, c, u)
+
+  // 前のクリップ（トランジション中だけ）
+  if (back.on) {
+    if (now >= startOf(current) + transDur(current)) {
+      back.on = false
+      back.video.pause()
+    } else setSound(back, back.clip, uOf(back))
   }
+
+  if (current < timeline.length - 1 && now >= startOf(current + 1)) {
+    // 次のクリップへ：今のプレイヤーが「前のクリップ」役になって、もう1つに次のクリップを入れる
+    ;[main, back] = [back, main]
+    player = main.video
+    current++
+    back.on = transDur(current) > 0
+    if (!back.on) back.video.pause()
+    main.on = true
+    await putClip(main, timeline[current], now - startOf(current))
+    if (playing) main.video.play()
+  } else if (current === timeline.length - 1 && (u >= 0.999 || main.video.ended)) {
+    now = totalTime()
+    pause()
+    drawPlayhead()
+    drawLayers()
+    return
+  }
+
+  drawLayers()
   drawPlayhead()
   followPlayhead()
+  syncAudios()
   requestAnimationFrame(tick)
+}
+
+// ===== プレビューの見た目（変形・エフェクト・背景・トランジション）=====
+
+function drawLayers() {
+  const frame = $('frame')
+  const FW = frame.clientWidth
+  const FH = frame.clientHeight
+  main.layer.style.zIndex = 2
+  back.layer.style.zIndex = 1
+  $('tcover').style.opacity = 0
+
+  for (const P of [A, B]) {
+    const L = P.layer
+    L.style.opacity = ''
+    L.style.transform = ''
+    L.style.clipPath = ''
+    L.style.display = P.on && P.clip ? '' : 'none'
+    if (!P.on || !P.clip) continue
+    const inside = P === main ? now - startOf(current) : now - startOf(current - 1)
+    styleLayer(P, inside, FW, FH)
+  }
+
+  // トランジション
+  if (back.on && main.on && current > 0) {
+    const d = transDur(current)
+    const p = clamp((now - startOf(current)) / d, 0, 1)
+    const type = timeline[current].trans.type
+    const M = main.layer.style
+    const K = back.layer.style
+    const cover = $('tcover').style
+    if (type === 'fade') M.opacity = p
+    if (type === 'fadeblack' || type === 'fadewhite') {
+      cover.background = type === 'fadeblack' ? '#000' : '#fff'
+      cover.opacity = p < 0.5 ? p * 2 : (1 - p) * 2
+      M.opacity = p < 0.5 ? 0 : 1
+    }
+    if (type === 'slideleft') { K.transform = `translateX(${-p * 100}%)`; M.transform = `translateX(${(1 - p) * 100}%)` }
+    if (type === 'slideright') { K.transform = `translateX(${p * 100}%)`; M.transform = `translateX(${-(1 - p) * 100}%)` }
+    if (type === 'slideup') { K.transform = `translateY(${-p * 100}%)`; M.transform = `translateY(${(1 - p) * 100}%)` }
+    if (type === 'wipeleft') M.clipPath = `inset(0 0 0 ${(1 - p) * 100}%)`
+    if (type === 'wiperight') M.clipPath = `inset(0 ${(1 - p) * 100}% 0 0)`
+    if (type === 'circleopen') M.clipPath = `circle(${p * 71}% at 50% 50%)`
+    if (type === 'zoomin') { K.transform = `scale(${1 + p})`; K.opacity = 1 - p; M.opacity = p }
+  }
+}
+
+// 1つのプレイヤーの、動画の位置・大きさ・回転・エフェクト・背景
+function styleLayer(P, inside, FW, FH) {
+  const c = P.clip
+  const v = P.video
+  const tf = tfAt(c, inside)
+  const mv = effectMove(c, inside)
+  const r = c.ratio || 16 / 9
+  const fit = r > FW / FH ? { w: FW, h: FW / r } : { w: FH * r, h: FH }
+  const w = fit.w * tf.s * mv.zoom
+  const h = fit.h * tf.s * mv.zoom
+  v.style.width = w + 'px'
+  v.style.height = h + 'px'
+  v.style.left = (tf.x + mv.dx) * FW - w / 2 + 'px'
+  v.style.top = (tf.y + mv.dy) * FH - h / 2 + 'px'
+  v.style.transform = `rotate(${tf.r}deg)`
+
+  const e = c.effect || {}
+  const k = (e.power === undefined ? 60 : e.power) / 100
+  const id = P === A ? 'glitchA' : 'glitchB'
+  if (e.type === 'glitch') {
+    const offsets = $(id).querySelectorAll('feOffset')
+    offsets[0].setAttribute('dx', FW * 0.008 * k)
+    offsets[1].setAttribute('dx', -FW * 0.008 * k)
+    v.style.filter = `url(#${id})`
+  } else v.style.filter = ''
+  P.layer.querySelector('.fx-flash').style.opacity = e.type === 'flash' ? Math.max(0, 1 - inside / (0.1 + 0.5 * k)) : 0
+  P.layer.querySelector('.fx-vig').style.opacity = e.type === 'vignette' ? k : 0
+
+  drawBg(P, FW, FH)
+}
+
+// 背景（黒・色・ぼかし）
+function drawBg(P, FW, FH) {
+  const canvas = P.layer.querySelector('.bgc')
+  const scale = canvas.ownerDocument.defaultView.devicePixelRatio || 1
+  const W = Math.round(FW * scale)
+  const H = Math.round(FH * scale)
+  if (canvas.width !== W || canvas.height !== H) {
+    canvas.width = W
+    canvas.height = H
+  }
+  const ctx = canvas.getContext('2d')
+  ctx.filter = 'none'
+  ctx.fillStyle = bg.type === 'color' ? bg.color : '#000'
+  ctx.fillRect(0, 0, W, H)
+  const v = P.video
+  if (bg.type !== 'blur' || v.readyState < 2) return
+  // 動画を画面いっぱい（はみ出してOK）に広げて、ぼかす
+  const r = v.videoWidth / v.videoHeight
+  const w = r > W / H ? H * r : W
+  const h = r > W / H ? H : W / r
+  ctx.filter = `blur(${Math.min(W, H) / 25}px)`
+  ctx.drawImage(v, (W - w) / 2, (H - h) / 2, w, h)
+}
+
+// ===== BGM・効果音を鳴らす =====
+
+function syncAudios() {
+  for (const a of audios) {
+    let el = audioEls[a.id]
+    if (!el || el.dataset.path !== a.path) {
+      el = audioEls[a.id] = new Audio(window.api.toUrl(a.path))
+      el.dataset.path = a.path
+    }
+    const local = now - a.start
+    const len = a.to - a.from
+    if (playing && local >= 0 && local < len) {
+      const want = a.from + local
+      if (Math.abs(el.currentTime - want) > 0.25) el.currentTime = want
+      let vol = a.volume === undefined ? 1 : a.volume
+      if (a.fadeIn > 0 && local < a.fadeIn) vol *= local / a.fadeIn
+      if (a.fadeOut > 0 && len - local < a.fadeOut) vol *= (len - local) / a.fadeOut
+      el.volume = clamp(vol, 0, 1)
+      if (el.paused) el.play()
+    } else if (!el.paused) el.pause()
+  }
+  // 消した音は止める
+  for (const id of Object.keys(audioEls)) {
+    if (!audios.some((a) => String(a.id) === id)) {
+      audioEls[id].pause()
+      delete audioEls[id]
+    }
+  }
 }
 
 // 再生ヘッドが画面の外に出たらスクロール
@@ -433,9 +666,9 @@ function drawTimeline() {
 
   const track = $('track')
   track.innerHTML = ''
-  let x = 0
   timeline.forEach((c, i) => {
     const w = lenOf(c) * zoom
+    const x = startOf(i) * zoom
     const el = document.createElement('div')
     el.className = 'clip' + (c.id === picked ? ' picked' : '')
     el.style.left = x + 'px'
@@ -450,14 +683,43 @@ function drawTimeline() {
     el.querySelector('b').textContent = c.name
     el.querySelector('span').innerHTML = fmt(lenOf(c)) + badges(c)
     drawStrip(el.querySelector('.strip'), c, w)
+
+    // トランジションで前と重なってるところ（しましま）
+    const d = transDur(i)
+    if (d > 0) {
+      const o = document.createElement('div')
+      o.className = 'overlap'
+      o.style.width = d * zoom + 'px'
+      el.appendChild(o)
+    }
+    // キーフレームの印 ◆
+    for (const key of c.keys || []) {
+      const dot = document.createElement('div')
+      dot.className = 'key-dot'
+      dot.style.left = key.t * zoom + 'px'
+      el.appendChild(dot)
+    }
     track.appendChild(el)
-    x += w
+
+    // つなぎ目のボタン（押すとトランジションを選べる）
+    if (i > 0) {
+      const m = document.createElement('button')
+      const has = c.trans && c.trans.type !== 'none'
+      m.className = 'tmark' + (has ? '' : ' none')
+      m.textContent = has ? '⧓' : '+'
+      m.title = has ? 'トランジション：' + TRANSITIONS[c.trans.type] : 'トランジションを付ける'
+      m.style.left = (startOf(i) + d / 2) * zoom + 'px'
+      m.dataset.index = i
+      track.appendChild(m)
+    }
   })
 
   drawTextTrack()
+  drawAudioTrack()
+  drawHighlights()
 
   $('splitBtn').disabled = !timeline.length
-  $('deleteBtn').disabled = picked === null && pickedText === null
+  $('deleteBtn').disabled = picked === null && pickedText === null && pickedAudio === null
   $('undoBtn').disabled = !past.length
   $('redoBtn').disabled = !future.length
   drawPlayhead()
@@ -486,6 +748,44 @@ function drawTextTrack() {
   box.style.height = Math.max(1, ends.length) * 28 + 'px'
 }
 
+// BGM・効果音の段
+function drawAudioTrack() {
+  const box = $('atrack')
+  box.innerHTML = ''
+  const ends = []
+  for (const a of [...audios].sort((x, y) => x.start - y.start)) {
+    let lane = ends.findIndex((end) => end <= a.start + 0.001)
+    if (lane < 0) lane = ends.length
+    ends[lane] = a.start + (a.to - a.from)
+    const el = document.createElement('div')
+    el.className = 'aclip' + (a.id === pickedAudio ? ' picked' : '')
+    el.style.left = a.start * zoom + 'px'
+    el.style.width = Math.max((a.to - a.from) * zoom, 8) + 'px'
+    el.style.top = lane * 32 + 'px'
+    el.dataset.id = a.id
+    el.innerHTML = '<div class="hand left" data-side="left"></div><div class="hand right" data-side="right"></div>'
+    el.append(a.name)
+    box.appendChild(el)
+  }
+  box.style.height = Math.max(1, ends.length) * 32 + 'px'
+}
+
+// ハイライトの ★（目盛りの上）
+function drawHighlights() {
+  for (const h of highlights) {
+    const star = document.createElement('div')
+    star.className = 'hl'
+    star.textContent = '★'
+    star.title = 'ハイライト ' + fmt(h.t)
+    star.style.left = h.t * zoom + 'px'
+    star.onmousedown = (e) => {
+      e.stopPropagation()
+      seek(h.t)
+    }
+    $('ruler').appendChild(star)
+  }
+}
+
 // クリップについている設定の小さいラベル
 function badges(c) {
   let html = ''
@@ -495,6 +795,7 @@ function badges(c) {
   else if (c.volume === 0) html += '<i class="badge">🔇</i>'
   else if (c.volume !== undefined && c.volume !== 1) html += `<i class="badge">🔊${Math.round(c.volume * 100)}%</i>`
   if (c.blur) html += '<i class="badge">ブラー</i>'
+  if (c.effect && c.effect.type !== 'none') html += `<i class="badge">${EFFECTS[c.effect.type]}</i>`
   return html
 }
 
@@ -558,6 +859,25 @@ function drawOverlay() {
   }
   const ctx = canvas.getContext('2d')
   ctx.clearRect(0, 0, W, H)
+
+  // 選んでる動画のまわりに枠と、大きさを変える丸
+  const box = pickedBox(W, H)
+  if (box && !playing) {
+    ctx.save()
+    ctx.translate(box.cx, box.cy)
+    ctx.rotate((box.r * Math.PI) / 180)
+    ctx.strokeStyle = '#1fd1e6'
+    ctx.lineWidth = 2 * scale
+    ctx.strokeRect(-box.w / 2, -box.h / 2, box.w, box.h)
+    ctx.fillStyle = '#fff'
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      ctx.beginPath()
+      ctx.arc((sx * box.w) / 2, (sy * box.h) / 2, 6 * scale, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.restore()
+  }
+
   for (const item of texts) {
     item.box = drawText(ctx, item, now - item.start, W, H)
     // 選んでるテキストは点線で囲む
@@ -573,49 +893,134 @@ function drawOverlay() {
   }
 }
 
-// プレビューの文字をドラッグで動かす
-let textDrag = null
+// 選んでる動画が今映ってたら、その場所（W×H の画面の中で）
+function pickedBox(W, H) {
+  const c = pickedClip()
+  if (!c || !main.on || main.clip !== c) return null
+  const inside = now - startOf(current)
+  const tf = tfAt(c, inside)
+  const r = c.ratio || 16 / 9
+  const fit = r > W / H ? { w: W, h: W / r } : { w: H * r, h: H }
+  return { cx: tf.x * W, cy: tf.y * H, w: fit.w * tf.s, h: fit.h * tf.s, r: tf.r, inside }
+}
+
+// 変形を変える（キーフレームがあるときは、今の時間のキーフレームを変える／なければ作る）
+function setTf(c, inside, change) {
+  if (c.keys && c.keys.length) {
+    let key = c.keys.find((k) => Math.abs(k.t - inside) < 0.02)
+    if (!key) {
+      key = { t: inside, ...tfAt(c, inside) }
+      c.keys.push(key)
+      c.keys.sort((a, b) => a.t - b.t)
+    }
+    Object.assign(key, change)
+  } else {
+    c.tf = { ...tfAt(c, inside), ...change }
+  }
+}
+
+// プレビューの文字・動画をドラッグで動かす
+let overDrag = null
 $('overlay').addEventListener('pointerdown', (e) => {
   const canvas = $('overlay')
   const r = canvas.getBoundingClientRect()
   const scale = canvas.width / r.width
   const x = (e.clientX - r.left) * scale
   const y = (e.clientY - r.top) * scale
-  // 上にあるものから順にさがす
+
+  // 文字（上にあるものから順にさがす）
   const hit = [...texts].reverse().find((t) => t.box && x > t.box.x - 10 && x < t.box.x + t.box.w + 10 && y > t.box.y - 10 && y < t.box.y + t.box.h + 10)
-  if (!hit) {
-    if (pickedText !== null) {
-      pickedText = null
-      drawTimeline()
-      drawPanel()
-      drawOverlay()
-    }
+  if (hit) {
+    pause()
+    save()
+    pickedText = hit.id
+    focusText()
+    overDrag = { type: 'text', item: hit, x0: e.clientX, y0: e.clientY, x: hit.x, y: hit.y, w: r.width, h: r.height }
+    canvas.setPointerCapture(e.pointerId)
+    drawTimeline()
+    drawPanel()
+    drawOverlay()
     return
   }
-  pause()
-  save()
-  pickedText = hit.id
-  focusText()
-  textDrag = { item: hit, x0: e.clientX, y0: e.clientY, x: hit.x, y: hit.y, w: r.width, h: r.height }
-  canvas.setPointerCapture(e.pointerId)
-  drawTimeline()
-  drawPanel()
-  drawOverlay()
+
+  // 選んでる動画（四すみの丸なら大きさ、中なら場所）
+  const box = pickedBox(canvas.width, canvas.height)
+  if (box) {
+    const a = (-box.r * Math.PI) / 180
+    const lx = (x - box.cx) * Math.cos(a) - (y - box.cy) * Math.sin(a) // 回転をもどした座標
+    const ly = (x - box.cx) * Math.sin(a) + (y - box.cy) * Math.cos(a)
+    const corner = Math.abs(Math.abs(lx) - box.w / 2) < 14 * scale && Math.abs(Math.abs(ly) - box.h / 2) < 14 * scale
+    const inside = Math.abs(lx) < box.w / 2 && Math.abs(ly) < box.h / 2
+    if (corner || inside) {
+      pause()
+      save()
+      const c = pickedClip()
+      const tf = tfAt(c, box.inside)
+      overDrag = {
+        type: corner ? 'scale' : 'move',
+        c, at: box.inside, tf, x0: e.clientX, y0: e.clientY, w: r.width, h: r.height,
+        d0: Math.hypot(x - box.cx, y - box.cy), cx: box.cx, cy: box.cy, scale
+      }
+      canvas.setPointerCapture(e.pointerId)
+      return
+    }
+  }
+
+  // 何もないところ → 選ぶのをやめる
+  if (pickedText !== null) {
+    pickedText = null
+    drawTimeline()
+    drawPanel()
+    drawOverlay()
+  }
 })
+
 $('overlay').addEventListener('pointermove', (e) => {
-  if (!textDrag) return
-  const d = textDrag
-  d.item.x = clamp(d.x + (e.clientX - d.x0) / d.w, 0, 1)
-  d.item.y = clamp(d.y + (e.clientY - d.y0) / d.h, 0, 1)
+  if (!overDrag) return
+  const d = overDrag
+  const dx = (e.clientX - d.x0) / d.w
+  const dy = (e.clientY - d.y0) / d.h
+  if (d.type === 'text') {
+    d.item.x = clamp(d.x + dx, 0, 1)
+    d.item.y = clamp(d.y + dy, 0, 1)
+  }
+  if (d.type === 'move') {
+    // まん中の近くならピタッと中央に
+    let x = d.tf.x + dx
+    let y = d.tf.y + dy
+    if (snapOn && Math.abs(x - 0.5) < 0.015) x = 0.5
+    if (snapOn && Math.abs(y - 0.5) < 0.015) y = 0.5
+    setTf(d.c, d.at, { x, y })
+    drawLayers()
+  }
+  if (d.type === 'scale') {
+    const r = $('overlay').getBoundingClientRect()
+    const dist = Math.hypot((e.clientX - r.left) * d.scale - d.cx, (e.clientY - r.top) * d.scale - d.cy)
+    setTf(d.c, d.at, { s: clamp((d.tf.s * dist) / d.d0, 0.1, 5) })
+    drawLayers()
+  }
   drawOverlay()
+  if (d.type !== 'text') drawPanel()
 })
+
 $('overlay').addEventListener('pointerup', () => {
-  if (!textDrag) return
-  textDrag = null
+  if (!overDrag) return
+  const d = overDrag
+  overDrag = null
+  if (d.type !== 'text') drawTimeline()
   saveSoon()
 })
 
-new ResizeObserver(() => drawOverlay()).observe($('screen'))
+new ResizeObserver(() => {
+  drawLayers()
+  drawOverlay()
+}).observe($('screen'))
+
+// 動画が新しい場所の映像を出せるようになったら、背景などを描き直す
+for (const P of [A, B]) {
+  P.video.addEventListener('seeked', () => !playing && drawLayers())
+  P.video.addEventListener('loadeddata', () => !playing && drawLayers())
+}
 
 function zoomTo(z) {
   const box = $('scroll')
@@ -654,9 +1059,72 @@ function showDropLine(index) {
 
 // ===== マウス操作（タイムライン）=====
 
+// ===== スナップ（近くの「くっつく場所」にピタッと合わせる）=====
+
+function snapPoints(skip) {
+  const list = [0, totalTime()]
+  if (!(drag && drag.type === 'trim')) list.push(now) // 長さを変えてる最中は、再生位置にはくっつけない
+  timeline.forEach((c, i) => {
+    if (c !== skip) list.push(startOf(i), startOf(i) + lenOf(c))
+  })
+  for (const t of texts) if (t !== skip) list.push(t.start, t.start + t.length)
+  for (const a of audios) if (a !== skip) list.push(a.start, a.start + a.to - a.from)
+  for (const h of highlights) list.push(h.t)
+  return list
+}
+
+function snap(t, skip) {
+  if (!snapOn) return t
+  let best = t
+  let dist = 8 / zoom // 8ピクセル以内ならくっつく
+  for (const p of snapPoints(skip)) {
+    if (Math.abs(p - t) < dist) {
+      dist = Math.abs(p - t)
+      best = p
+    }
+  }
+  return best
+}
+
+// 動かすとき：頭かおしりの、近いほうをくっつける
+function snapMove(start, len, skip) {
+  const a = snap(start, skip)
+  const b = snap(start + len, skip) - len
+  if (a !== start && (b === start || Math.abs(a - start) <= Math.abs(b - start))) return a
+  return b
+}
+
 $('inner').addEventListener('mousedown', (e) => {
   const clipEl = e.target.closest('.clip')
   const textEl = e.target.closest('.tclip')
+  const audioEl = e.target.closest('.aclip')
+  const markEl = e.target.closest('.tmark')
+
+  if (markEl) {
+    // つなぎ目のボタン → そのクリップを選んで、トランジションを開く
+    picked = timeline[Number(markEl.dataset.index)].id
+    pickedText = null
+    pickedAudio = null
+    tool = 'trans'
+    drawerOpen = true
+    drawTimeline()
+    drawPanel()
+    return
+  }
+
+  if (audioEl) {
+    // 音をつかんだ → 選ぶ（はしなら長さ、まん中なら動かす）
+    const a = audios.find((x) => x.id === Number(audioEl.dataset.id))
+    pause()
+    save()
+    pickedAudio = a.id
+    focusAudio()
+    const side = e.target.classList.contains('hand') ? e.target.dataset.side : 'move'
+    drag = { type: 'audio', a, side, x0: e.clientX, start: a.start, from: a.from, to: a.to }
+    drawTimeline()
+    drawPanel()
+    return
+  }
 
   if (textEl) {
     // テキストをつかんだ → 選ぶ（はしなら長さ、まん中なら動かす）
@@ -694,9 +1162,10 @@ $('inner').addEventListener('mousedown', (e) => {
     drawPanel()
   } else {
     // 何もないところ → 再生位置を動かす（選ぶのはやめる）
-    if (e.target.closest('#track') || e.target.closest('#ttrack') || e.target.id === 'inner') {
+    if (e.target.closest('#track') || e.target.closest('#ttrack') || e.target.closest('#atrack') || e.target.id === 'inner') {
       picked = null
       pickedText = null
+      pickedAudio = null
       drawTimeline()
       drawPanel()
     }
@@ -715,15 +1184,29 @@ window.addEventListener('mousemove', (e) => {
   if (drag.type === 'text') {
     const t = drag.t
     const move = (e.clientX - drag.x0) / zoom
-    if (drag.side === 'move') t.start = Math.max(0, drag.start + move)
-    if (drag.side === 'right') t.length = Math.max(0.2, drag.length + move)
+    if (drag.side === 'move') t.start = Math.max(0, snapMove(drag.start + move, t.length, t))
+    if (drag.side === 'right') t.length = Math.max(0.2, snap(drag.start + drag.length + move, t) - t.start)
     if (drag.side === 'left') {
-      t.start = clamp(drag.start + move, 0, drag.start + drag.length - 0.2)
+      t.start = clamp(snap(drag.start + move, t), 0, drag.start + drag.length - 0.2)
       t.length = drag.start + drag.length - t.start
     }
     drawTimeline()
     drawPanel()
     drawOverlay()
+  }
+
+  if (drag.type === 'audio') {
+    const a = drag.a
+    const move = (e.clientX - drag.x0) / zoom
+    const len = drag.to - drag.from
+    if (drag.side === 'move') a.start = Math.max(0, snapMove(drag.start + move, len, a))
+    if (drag.side === 'right') a.to = clamp(snap(drag.start + len + move, a) - a.start + a.from, a.from + 0.2, a.length)
+    if (drag.side === 'left') {
+      const shift = clamp(snap(drag.start + move, a) - drag.start, -drag.from, len - 0.2)
+      a.start = drag.start + shift
+      a.from = drag.from + shift
+    }
+    drawTimeline()
   }
 
   if (drag.type === 'trim') {
@@ -735,6 +1218,10 @@ window.addEventListener('mousemove', (e) => {
       now = startOf(drag.i)
     } else {
       c.end = clamp(drag.end + move, c.start + 0.1, c.length)
+      // おしりをスナップ
+      const end = startOf(drag.i) + lenOf(c)
+      const fix = snap(end, c) - end
+      if (fix) c.end = clamp(c.end + fix * speedAt(c, 1), c.start + 0.1, c.length)
       now = startOf(drag.i) + lenOf(c) - 0.001
     }
     drawTimeline()
@@ -754,6 +1241,14 @@ window.addEventListener('mouseup', (e) => {
     const c = timeline[drag.i]
     if (c.start === drag.start && c.end === drag.end) past.pop() // 変わってなければ記録しない
     changed()
+  }
+
+  if (drag.type === 'audio') {
+    const a = drag.a
+    if (a.start === drag.start && a.from === drag.from && a.to === drag.to) {
+      past.pop()
+      seek(xOnTrack(e) / zoom)
+    } else changed()
   }
 
   if (drag.type === 'text') {
@@ -891,6 +1386,12 @@ $('deleteBtn').onclick = remove
 $('undoBtn').onclick = undo
 $('redoBtn').onclick = redo
 $('fitBtn').onclick = fitZoom
+$('snapBtn').onclick = () => {
+  snapOn = !snapOn
+  $('snapBtn').classList.toggle('on', snapOn)
+  $('snapBtn').title = 'スナップ（ピタッとくっつく）：' + (snapOn ? 'オン' : 'オフ')
+}
+$('openAudioBtn').onclick = openFiles
 $('zoom').oninput = () => zoomTo(Number($('zoom').value))
 $('exportBtn').onclick = openExport
 $('sizeSel').onchange = saveSoon
@@ -938,17 +1439,16 @@ $('goBtn').onclick = async () => {
   $('exportMsg').innerHTML = ''
   $('barFill').style.width = '0%'
 
-  const clips = timeline.map((c) => ({
-    path: c.path,
-    start: c.start,
-    end: c.end,
-    speed: c.speed,
-    speedCurve: c.speedCurve,
-    volume: c.volume,
-    volumeCurve: c.volumeCurve,
-    blur: c.blur
-  }))
-  const options = { size: $('sizeSel').value, fps: Number($('fpsSel').value), blur: allBlur }
+  const clips = exportClips()
+  const options = {
+    size: $('sizeSel').value,
+    fps: Number($('fpsSel').value),
+    blur: allBlur,
+    ratio,
+    bg,
+    total: totalTime(),
+    audios: audios.map((a) => ({ path: a.path, from: a.from, to: a.to, start: a.start, volume: a.volume, fadeIn: a.fadeIn, fadeOut: a.fadeOut }))
+  }
 
   $('bar').classList.remove('hidden')
   $('exportMsg').textContent = '文字を準備中…'
@@ -972,11 +1472,30 @@ $('goBtn').onclick = async () => {
   }
 }
 
+// 書き出し（と字幕）に渡すクリップの情報
+function exportClips() {
+  return timeline.map((c, i) => ({
+    path: c.path,
+    start: c.start,
+    end: c.end,
+    ratio: c.ratio,
+    speed: c.speed,
+    speedCurve: c.speedCurve,
+    volume: c.volume,
+    volumeCurve: c.volumeCurve,
+    blur: c.blur,
+    tf: c.tf,
+    keys: c.keys,
+    effect: c.effect,
+    td: transDur(i),
+    ttype: c.trans ? c.trans.type : 'none'
+  }))
+}
+
 // テキストを書き出し用の画像にする
 // 動いているところは1コマずつ、止まっているところは1枚にまとめる
 async function makeTextLayers(size, fps) {
-  const H = Number(size)
-  const W = Math.round((H * 16) / 9)
+  const { W, H } = canvasSize(ratio, size)
   const total = totalTime()
   const canvas = document.createElement('canvas')
   canvas.width = W
@@ -1018,6 +1537,124 @@ window.api.onExportProgress((p) => {
   $('barFill').style.width = p + '%'
   $('goBtn').textContent = p + '%'
 })
+
+// ===== ハイライト（音が大きくなったところ）=====
+
+async function findHighlights() {
+  if (!timeline.length) return toast('先にタイムラインにクリップを入れてね')
+  $('hlBtn').disabled = true
+  $('hlMsg').textContent = '音を調べてるよ…（長い動画は少し時間がかかるよ）'
+
+  // タイムライン上の時間と、音の大きさのリストを作る
+  const points = []
+  for (let i = 0; i < timeline.length; i++) {
+    const c = timeline[i]
+    const L = await window.api.loudness(c.path)
+    if (!L) continue
+    const s0 = startOf(i)
+    for (let k = Math.ceil(c.start / L.step); k * L.step < c.end && k < L.db.length; k++) {
+      const u = (k * L.step - c.start) / (c.end - c.start)
+      points.push({ t: s0 + uToTime(c, u), db: L.db[k] })
+    }
+  }
+  $('hlBtn').disabled = false
+  if (!points.length) {
+    $('hlMsg').textContent = '音が見つからなかったよ'
+    return
+  }
+
+  // ふだんの大きさ（平均）と、ばらつき
+  const loud = points.filter((p) => p.db > -80)
+  const mean = loud.reduce((s, p) => s + p.db, 0) / (loud.length || 1)
+  const std = Math.sqrt(loud.reduce((s, p) => s + (p.db - mean) ** 2, 0) / (loud.length || 1))
+  const sens = Number($('hlSens').value)
+  const line = mean + (2.5 - sens / 50) * std // 感度が高いほど、低い音でも見つける
+
+  // こえたところを、2秒以内ならひとまとめにして、一番大きいところに ★
+  const found = []
+  let group = null
+  for (const p of points.sort((a, b) => a.t - b.t)) {
+    if (p.db < line) continue
+    if (group && p.t - group.end < 2) {
+      group.end = p.t
+      if (p.db > group.db) Object.assign(group, { t: p.t, db: p.db })
+    } else {
+      if (group) found.push(group)
+      group = { t: p.t, db: p.db, end: p.t }
+    }
+  }
+  if (group) found.push(group)
+  const top = Math.max(...found.map((g) => g.db), line + 1)
+  highlights = found
+    .sort((a, b) => b.db - a.db)
+    .slice(0, 30)
+    .map((g) => ({ t: g.t, level: clamp((g.db - line) / (top - line), 0.1, 1) }))
+    .sort((a, b) => a.t - b.t)
+  $('hlMsg').textContent = highlights.length ? `${highlights.length}個見つかったよ。★を押すとそこに飛ぶよ` : '見つからなかった…感度を上げてみてね'
+  drawTimeline()
+  drawHlList()
+  saveSoon()
+}
+
+function drawHlList() {
+  const box = $('hlList')
+  box.innerHTML = ''
+  for (const h of highlights) {
+    const row = document.createElement('div')
+    row.className = 'hl-row'
+    row.innerHTML = `<b style="color:#ffd23f">★</b><span>${fmt(h.t)}</span><span class="lv"><i style="width:${Math.round(h.level * 100)}%"></i></span>`
+    row.onclick = () => seek(Math.max(0, h.t - 1)) // 1秒前から見る
+    box.appendChild(row)
+  }
+}
+
+$('hlBtn').onclick = findHighlights
+$('hlSens').oninput = () => ($('hlSensText').textContent = $('hlSens').value)
+
+// ===== 自動字幕 =====
+
+const CAPTION_STYLE = {
+  size: 60, y: 0.88, color: '#ffffff', stroke: 6, strokeColor: '#000000', glow: '', bg: '',
+  bold: true, font: 'ゴシック', inAnim: 'none', outAnim: 'none', loopAnim: 'none'
+}
+
+async function makeCaptions() {
+  if (!timeline.length) return toast('先にタイムラインにクリップを入れてね')
+  pause()
+  $('capBtn').disabled = true
+  $('capBar').classList.remove('hidden')
+  $('capFill').style.width = '0%'
+  $('capMsg').textContent = '準備中…'
+
+  const r = await window.api.makeCaptions({ clips: exportClips(), lang: $('capLang').value, model: $('capModel').value })
+  $('capBtn').disabled = false
+  $('capBar').classList.add('hidden')
+  if (!r.ok) {
+    $('capMsg').textContent = '⚠️ ' + r.message
+    if (r.log) console.log(r.log)
+    return
+  }
+
+  // 前に自動で作った字幕は消して、作り直す
+  save()
+  texts = texts.filter((t) => !t.sub)
+  for (const seg of r.segments) {
+    const item = newText(nextId++, seg.from)
+    Object.assign(item, CAPTION_STYLE, { text: seg.text, length: Math.max(0.4, seg.to - seg.from), sub: true })
+    texts.push(item)
+  }
+  changed()
+  $('capMsg').textContent = `${r.segments.length}個の字幕を作ったよ。文字はテキストと同じように直せるよ`
+}
+
+window.api.onCaptionProgress((p) => {
+  $('capFill').style.width = p.percent + '%'
+  if (p.stage === 'download') $('capMsg').textContent = `聞き取り用のデータをダウンロード中 ${mb(p.got)} / ${mb(p.total)}MB（はじめてだけ）`
+  if (p.stage === 'audio') $('capMsg').textContent = '音を取り出してるよ…'
+  if (p.stage === 'listen') $('capMsg').textContent = `聞き取ってるよ… ${p.percent}%`
+})
+
+$('capBtn').onclick = makeCaptions
 
 // ===== アップデート =====
 
@@ -1207,7 +1844,7 @@ function projectData() {
     name: project.name,
     createdAt: project.createdAt,
     updatedAt: Date.now(),
-    library: library.map((x) => ({ path: x.path, name: x.name, length: x.length, width: x.width, height: x.height })),
+    library: library.map((x) => ({ path: x.path, name: x.name, length: x.length, width: x.width, height: x.height, audio: x.audio })),
     timeline: timeline.map((c) => {
       const { id, url, ...rest } = c // id と url は保存しなくていい
       return rest
@@ -1216,6 +1853,13 @@ function projectData() {
       const { box, ...rest } = t // box は保存しなくていい
       return rest
     }),
+    audios: audios.map((a) => {
+      const { id, ...rest } = a
+      return rest
+    }),
+    ratio,
+    bg,
+    highlights,
     zoom,
     blur: allBlur,
     size: $('sizeSel').value,
@@ -1265,7 +1909,13 @@ async function openProject(p) {
   library = (p.library || []).map((x) => ({ ...x, id: nextId++, url: window.api.toUrl(x.path) }))
   timeline = (p.timeline || []).map((c) => ({ ...c, id: nextId++, url: window.api.toUrl(c.path) }))
   texts = (p.texts || []).map((t) => ({ ...t, id: nextId++ }))
+  audios = (p.audios || []).map((a) => ({ ...a, id: nextId++ }))
+  ratio = p.ratio || '16:9'
+  bg = p.bg || { type: 'black', color: '#000000' }
+  highlights = p.highlights || []
   pickedText = null
+  pickedAudio = null
+  applyRatio()
   tool = 'media'
   drawerOpen = true
   zoom = p.zoom || 40

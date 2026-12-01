@@ -120,7 +120,7 @@ function textMoving(item, t, step) {
 function drawText(ctx, item, t, W, H) {
   if (t < 0 || t >= item.length) return null
   const look = textLook(item, t)
-  const k = H / 1080
+  const k = Math.min(W, H) / 1080 // 短いほうの辺で大きさを決める（縦型でも同じ見え方）
   const size = item.size * k
 
   ctx.save()

@@ -7,6 +7,9 @@ let pickedPoint = { speed: 0, volume: 0 }  // カーブで選んでいる点の�
 let dragPoint = null                       // ドラッグ中の点
 let allBlur = 0                            // 動画全体のモーションブラー
 let editingId = null                       // 今フォームに出しているテキストのid
+let editingAudio = null                    // 今フォームに出している音のid
+
+const CLIP_TOOLS = ['transform', 'speed', 'volume', 'trans'] // クリップを選ばないと使えない道具
 
 // 速度と音量の設定（ほとんど同じ作りなので、まとめて書く）
 const KINDS = {
@@ -265,7 +268,7 @@ function drawPanel() {
   $('main').classList.toggle('closed', !drawerOpen || !!popups.tools) // 別ウィンドウに出てるときは、ここは閉じる
 
   const c = pickedClip()
-  const needClip = (tool === 'speed' || tool === 'volume') && !c
+  const needClip = CLIP_TOOLS.includes(tool) && !c
   $$('.pane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== tool || needClip))
   $('needClip').classList.toggle('hidden', !needClip)
   $$('.clip-name').forEach((el) => (el.textContent = c ? c.name : ''))
@@ -280,7 +283,13 @@ function drawPanel() {
   }
 
   if (tool === 'text') drawTextPane()
+  if (tool === 'audio') drawAudioPane()
+  if (tool === 'canvas') drawCanvasPane()
+  if (tool === 'highlight') drawHlList()
+  if (tool === 'effect') drawFxPane(c)
   if (!c) return
+  if (tool === 'transform') drawTfPane(c)
+  if (tool === 'trans') drawTransPane(c)
 
   for (const kind of ['speed', 'volume']) {
     const k = KINDS[kind]
@@ -309,6 +318,7 @@ function drawPanel() {
 // 再生中にグラフの赤い線だけ動かす
 function drawPanelHead() {
   const c = pickedClip()
+  if (c && drawerOpen && tool === 'transform') drawTfPane(c) // 時間が動くと値も変わる（キーフレーム）
   if (!c || !drawerOpen || (tool !== 'speed' && tool !== 'volume')) return
   if (c[KINDS[tool].curveKey] && !dragPoint) drawCurve(tool, c)
 }
@@ -316,13 +326,23 @@ function drawPanelHead() {
 // クリップを選んだとき：引き出しをクリップの設定にする
 function focusClip() {
   pickedText = null
-  if (tool !== 'speed' && tool !== 'volume' && tool !== 'effect') tool = 'speed'
+  pickedAudio = null
+  if (!CLIP_TOOLS.includes(tool) && tool !== 'effect') tool = 'transform'
+  drawerOpen = true
+}
+
+// 音を選んだとき：引き出しをオーディオにする
+function focusAudio() {
+  picked = null
+  pickedText = null
+  tool = 'audio'
   drawerOpen = true
 }
 
 // テキストを選んだとき：引き出しをテキストにする
 function focusText() {
   picked = null
+  pickedAudio = null
   tool = 'text'
   drawerOpen = true
 }
@@ -433,11 +453,292 @@ function removeText() {
   changed()
 }
 
+// ===== 変形（位置・大きさ・回転・キーフレーム）=====
+
+// 選んでるクリップの中で、今何秒目か
+function insideOf(c) {
+  const i = timeline.indexOf(c)
+  return clamp(now - startOf(i), 0, lenOf(c))
+}
+
+function keyHere(c) {
+  const t = insideOf(c)
+  return (c.keys || []).find((k) => Math.abs(k.t - t) < 0.02)
+}
+
+function drawTfPane(c) {
+  const tf = tfAt(c, insideOf(c))
+  $$('[data-tf]').forEach((el) => {
+    if (!isFocused(el)) el.value = tf[el.dataset.tf]
+  })
+  $$('[data-tfshow]').forEach((el) => {
+    const k = el.dataset.tfshow
+    el.textContent = k === 'r' ? Math.round(tf.r) + '°' : Math.round(tf[k] * 100) + '%'
+  })
+  const n = (c.keys || []).length
+  $('keyBtn').classList.toggle('on', !!keyHere(c))
+  $('keyBtn').title = keyHere(c) ? 'このキーフレームを消す' : '今の時間にキーフレームを付ける'
+  $('keyInfo').textContent = n ? `キーフレーム ${n}個` : 'キーフレームなし'
+}
+
+function setupTfPane() {
+  $('tfEdit').innerHTML = `
+    <div class="row2"><span>横の位置</span><input type="range" data-tf="x" min="-0.5" max="1.5" step="0.001"><b class="num" data-tfshow="x"></b></div>
+    <div class="row2"><span>たての位置</span><input type="range" data-tf="y" min="-0.5" max="1.5" step="0.001"><b class="num" data-tfshow="y"></b></div>
+    <div class="row2"><span>大きさ</span><input type="range" data-tf="s" min="0.1" max="5" step="0.01"><b class="num" data-tfshow="s"></b></div>
+    <div class="row2"><span>回転</span><input type="range" data-tf="r" min="-180" max="180" step="1"><b class="num" data-tfshow="r"></b></div>
+    <p class="dim small">プレビューで動画をドラッグして動かしたり、四すみの丸で大きさを変えたりもできるよ。</p>
+    <div class="sub">キーフレーム（時間で動かす）</div>
+    <div class="keys">
+      <button id="keyPrev" title="前のキーフレームへ">◀</button>
+      <button id="keyBtn" class="diamond">◆</button>
+      <button id="keyNext" title="次のキーフレームへ">▶</button>
+      <span id="keyInfo" class="dim small"></span>
+    </div>
+    <p class="dim small">◆で今の「位置・大きさ・回転」をおぼえるよ。2つ以上あると、そのあいだをなめらかに動く（ズームインとか）。</p>
+    <button id="tfReset" class="small">変形を元に戻す</button>`
+
+  $$('[data-tf]').forEach((el) => {
+    el.addEventListener('pointerdown', () => save())
+    el.addEventListener('input', () => {
+      const c = pickedClip()
+      setTf(c, insideOf(c), { [el.dataset.tf]: Number(el.value) })
+      drawLayers()
+      drawOverlay()
+      drawTfPane(c)
+      saveSoon()
+    })
+  })
+
+  $('keyBtn').onclick = () => {
+    const c = pickedClip()
+    const t = insideOf(c)
+    save()
+    const here = keyHere(c)
+    if (here) {
+      c.tf = tfAt(c, t) // 消しても、今の見た目はそのまま
+      c.keys = c.keys.filter((k) => k !== here)
+    } else {
+      c.keys = c.keys || []
+      c.keys.push({ t, ...tfAt(c, t) })
+      c.keys.sort((a, b) => a.t - b.t)
+    }
+    changed()
+  }
+
+  const jump = (dir) => {
+    const c = pickedClip()
+    const t = insideOf(c)
+    const keys = c.keys || []
+    const key = dir > 0 ? keys.find((k) => k.t > t + 0.02) : [...keys].reverse().find((k) => k.t < t - 0.02)
+    if (key) seek(startOf(timeline.indexOf(c)) + key.t)
+  }
+  $('keyPrev').onclick = () => jump(-1)
+  $('keyNext').onclick = () => jump(1)
+
+  $('tfReset').onclick = () => {
+    const c = pickedClip()
+    save()
+    c.tf = null
+    c.keys = []
+    changed()
+  }
+}
+
+// ===== トランジション（つなぎ目）=====
+
+function drawTransPane(c) {
+  const i = timeline.indexOf(c)
+  const first = i === 0
+  $('transNote').textContent = first
+    ? '最初のクリップの前にはつけられないよ。2つ目より後ろのクリップを選んでね（つなぎ目の＋ボタンからでもOK）'
+    : `「${timeline[i - 1].name}」→「${c.name}」のつなぎ目`
+  $('transList').classList.toggle('hidden', first)
+  const type = c.trans ? c.trans.type : 'none'
+  $$('#transList .fx').forEach((el) => el.classList.toggle('on', el.dataset.v === type))
+  const dur = c.trans ? c.trans.dur : 0.5
+  if (!isFocused($('transDur'))) $('transDur').value = dur
+  $('transDurText').textContent = dur.toFixed(1) + 's'
+}
+
+function setupTransPane() {
+  $('transList').innerHTML = Object.entries(TRANSITIONS)
+    .map(([v, name]) => `<button class="fx t" data-v="${v}"><div class="mini"><i></i><b></b></div>${name}</button>`)
+    .join('')
+  $$('#transList .fx').forEach((el) => {
+    el.onclick = () => {
+      const c = pickedClip()
+      save()
+      c.trans = el.dataset.v === 'none' ? null : { type: el.dataset.v, dur: c.trans ? c.trans.dur : 0.5 }
+      changed()
+    }
+  })
+  $('transDur').addEventListener('pointerdown', () => save())
+  $('transDur').oninput = () => {
+    const c = pickedClip()
+    if (!c.trans) c.trans = { type: 'fade', dur: 0.5 }
+    c.trans.dur = Number($('transDur').value)
+    changed()
+  }
+  $('transAllBtn').onclick = () => {
+    const c = pickedClip()
+    save()
+    timeline.forEach((x, i) => {
+      if (i > 0) x.trans = c.trans ? { ...c.trans } : null
+    })
+    changed()
+    toast('全部のつなぎ目に付けたよ')
+  }
+}
+
+// ===== エフェクト =====
+
+function drawFxPane(c) {
+  $('fxBox').classList.toggle('hidden', !c)
+  if (!c) return
+  const type = c.effect ? c.effect.type : 'none'
+  $$('#fxList .fx').forEach((el) => el.classList.toggle('on', el.dataset.v === type))
+  const power = c.effect ? c.effect.power : 60
+  if (!isFocused($('fxPower'))) $('fxPower').value = power
+  $('fxPowerText').textContent = power
+}
+
+function setupFxPane() {
+  $('fxList').innerHTML = Object.entries(EFFECTS)
+    .map(([v, name]) => `<button class="fx" data-v="${v}"><div class="mini"><i></i></div>${name}</button>`)
+    .join('')
+  $$('#fxList .fx').forEach((el) => {
+    el.onclick = () => {
+      const c = pickedClip()
+      save()
+      c.effect = el.dataset.v === 'none' ? null : { type: el.dataset.v, power: c.effect ? c.effect.power : 60 }
+      changed()
+    }
+  })
+  $('fxPower').addEventListener('pointerdown', () => save())
+  $('fxPower').oninput = () => {
+    const c = pickedClip()
+    if (!c.effect) return
+    c.effect.power = Number($('fxPower').value)
+    $('fxPowerText').textContent = c.effect.power
+    drawLayers()
+    saveSoon()
+  }
+}
+
+// ===== 比率と背景 =====
+
+function drawCanvasPane() {
+  $$('#ratioList button').forEach((b) => b.classList.toggle('on', b.dataset.r === ratio))
+  $$('#bgList button').forEach((b) => b.classList.toggle('on', b.dataset.bg === bg.type))
+  if (!isFocused($('bgColor'))) $('bgColor').value = bg.color || '#000000'
+}
+
+function setupCanvasPane() {
+  $('ratioList').innerHTML = Object.entries(RATIOS)
+    .map(([k, r]) => {
+      const w = r.w >= r.h ? 30 : Math.round((30 * r.w) / r.h)
+      const h = r.h >= r.w ? 30 : Math.round((30 * r.h) / r.w)
+      return `<button data-r="${k}"><i style="width:${w}px;height:${h}px"></i><b>${k}</b><span class="dim">${r.name}</span></button>`
+    })
+    .join('')
+  $$('#ratioList button').forEach((b) => {
+    b.onclick = () => {
+      save()
+      ratio = b.dataset.r
+      applyRatio()
+      changed()
+    }
+  })
+  $('bgList').innerHTML = [['black', '黒'], ['blur', 'ぼかし'], ['color', '色']].map(([k, n]) => `<button data-bg="${k}">${n}</button>`).join('')
+  $$('#bgList button').forEach((b) => {
+    b.onclick = () => {
+      save()
+      bg = { ...bg, type: b.dataset.bg }
+      changed()
+    }
+  })
+  $('bgColor').addEventListener('pointerdown', () => save())
+  $('bgColor').oninput = () => {
+    bg = { type: 'color', color: $('bgColor').value }
+    drawLayers()
+    drawCanvasPane()
+    saveSoon()
+  }
+}
+
+// ===== オーディオ（BGM・効果音）=====
+
+function drawAudioList() {
+  const box = $('audioList')
+  const list = library.filter((x) => x.audio)
+  box.innerHTML = list.length ? '' : '<p class="dim small">まだ音のファイルがないよ</p>'
+  for (const item of list) {
+    const row = document.createElement('div')
+    row.className = 'aitem'
+    row.innerHTML = `<span class="nm"></span><span class="dim small">${fmt(item.length).slice(0, -3)}</span><button title="再生位置に入れる">＋</button>`
+    row.querySelector('.nm').textContent = '♪ ' + item.name
+    row.querySelector('button').onclick = () => addAudio(item)
+    box.appendChild(row)
+  }
+}
+
+function pickedAudioItem() {
+  return audios.find((a) => a.id === pickedAudio) || null
+}
+
+function drawAudioPane() {
+  const box = $('audioEdit')
+  const a = pickedAudioItem()
+  if (!a) {
+    editingAudio = null
+    box.innerHTML = '<p class="dim small">タイムラインの緑の段（♪）をクリックすると、音量やフェードを変えられるよ。</p>'
+    return
+  }
+  if (a.id !== editingAudio) {
+    editingAudio = a.id
+    box.innerHTML = `
+      <div class="sub">選んでる音</div>
+      <div class="row2"><span>音量</span><input type="range" data-a="volume" min="0" max="2" step="0.01"><b class="num" data-ashow="volume"></b></div>
+      <div class="row2"><span>フェードイン</span><input type="range" data-a="fadeIn" min="0" max="5" step="0.1"><b class="num" data-ashow="fadeIn"></b></div>
+      <div class="row2"><span>フェードアウト</span><input type="range" data-a="fadeOut" min="0" max="5" step="0.1"><b class="num" data-ashow="fadeOut"></b></div>
+      <button class="del-audio">この音を削除</button>`
+    box.querySelectorAll('[data-a]').forEach((el) => {
+      el.addEventListener('pointerdown', () => save())
+      el.addEventListener('input', () => {
+        pickedAudioItem()[el.dataset.a] = Number(el.value)
+        drawAudioPane()
+        saveSoon()
+      })
+    })
+    box.querySelector('.del-audio').onclick = removeAudio
+  }
+  box.querySelectorAll('[data-a]').forEach((el) => {
+    if (!isFocused(el)) el.value = a[el.dataset.a]
+  })
+  box.querySelectorAll('[data-ashow]').forEach((el) => {
+    const k = el.dataset.ashow
+    el.textContent = k === 'volume' ? Math.round(a.volume * 100) + '%' : a[k].toFixed(1) + 's'
+  })
+}
+
+function removeAudio() {
+  if (!pickedAudioItem()) return
+  save()
+  audios = audios.filter((a) => a.id !== pickedAudio)
+  pickedAudio = null
+  changed()
+}
+
 // ===== はじめに1回だけ =====
 
 function setupPanel() {
   buildKind('speed')
   buildKind('volume')
+  setupTfPane()
+  setupTransPane()
+  setupFxPane()
+  setupCanvasPane()
 
   // 左はしのアイコン：押したら開く、もう一回押したら閉じる
   document.querySelectorAll('#rail button[data-tool]').forEach((b) => {

@@ -8,6 +8,7 @@ const exporter = require('./exporter')
 const projects = require('./projects')
 const thumbs = require('./thumbs')
 const preview = require('./preview')
+const captions = require('./captions')
 const os = require('os')
 const updater = require('./updater')
 
@@ -121,6 +122,10 @@ ipcMain.on('save-project-now', (event, data) => {
 // タイムライン用の静止画
 ipcMain.handle('make-thumbs', (event, file, length) => thumbs.make(file, length))
 
+// ハイライト用の音の大きさ・自動字幕
+ipcMain.handle('loudness', (event, file) => captions.loudness(file))
+ipcMain.handle('make-captions', (event, job) => captions.make(job, (p) => win.webContents.send('caption-progress', p)))
+
 // モーションブラーのプレビュー用動画
 ipcMain.handle('make-blur-preview', (event, job) => preview.make(job))
 
@@ -150,9 +155,9 @@ ipcMain.handle('missing-files', (event, paths) => paths.filter((p) => !fs.exists
 // 動画ファイルを選ぶ
 ipcMain.handle('pick-videos', async () => {
   const result = await dialog.showOpenDialog(win, {
-    title: '動画を選ぶ',
+    title: '動画・音楽を選ぶ',
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: '動画', extensions: ['mp4', 'mov', 'm4v', 'mkv', 'webm'] }]
+    filters: [{ name: '動画・音楽', extensions: ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'mp3', 'm4a', 'wav', 'aac', 'ogg', 'flac'] }]
   })
   return result.canceled ? [] : result.filePaths
 })

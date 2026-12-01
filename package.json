@@ -25,6 +25,7 @@
       "preload.js",
       "exporter.js",
       "updater.js",
+      "captions.js",
       "projects.js",
       "thumbs.js",
       "preview.js",
@@ -43,6 +44,13 @@
     },
     "dmg": {
       "title": "ClipCut"
-    }
-  }
+    },
+    "extraResources": [
+      {
+        "from": "bin",
+        "to": "bin"
+      }
+    ]
+  },
+  "whisperVersion": "v1.9.6"
 }

@@ -34,6 +34,16 @@ jobs:
       - name: タグの番号をアプリのバージョンにする
         run: npm version "${TAG#v}" --no-git-tag-version --allow-same-version
 
+      - name: 自動字幕の部品（whisper）を作る
+        run: |
+          WV=$(node -p "require('./package.json').whisperVersion")
+          git clone --depth 1 --branch "$WV" https://github.com/ggml-org/whisper.cpp /tmp/whisper
+          cmake -S /tmp/whisper -B /tmp/whisper/build -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DGGML_NATIVE=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/whisper/build --target whisper-cli -j 4
+          mkdir -p bin
+          cp /tmp/whisper/build/bin/whisper-cli bin/
+          ./bin/whisper-cli --help | head -3
+
       - name: アプリを作る
         run: npm run dist
 
@@ -42,7 +52,7 @@ jobs:
           V="${TAG#v}"
           cp "dist/mac-arm64/ClipCut.app/Contents/Resources/app.asar" "dist/ClipCut-$V-app.asar"
           node -e "
-            const base = 'electron-' + require('electron/package.json').version + '+ffmpeg-' + require('ffmpeg-static/package.json').version
+            const base = 'electron-' + require('electron/package.json').version + '+ffmpeg-' + require('ffmpeg-static/package.json').version + '+whisper-' + require('./package.json').whisperVersion
             require('fs').writeFileSync('dist/update.json', JSON.stringify({ version: '$V', base }))
             console.log(base)
           "

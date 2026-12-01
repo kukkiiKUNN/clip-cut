@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld('api', {
   openHome: () => ipcRenderer.invoke('open-home'),
   makeThumbs: (file, length) => ipcRenderer.invoke('make-thumbs', file, length),
   makeBlurPreview: (job) => ipcRenderer.invoke('make-blur-preview', job),
+  loudness: (file) => ipcRenderer.invoke('loudness', file),
+  makeCaptions: (job) => ipcRenderer.invoke('make-captions', job),
+  onCaptionProgress: (fn) => ipcRenderer.on('caption-progress', (e, p) => fn(p)),
   clearTextLayers: () => ipcRenderer.invoke('clear-text-layers'),
   saveTextLayer: (index, frames) => ipcRenderer.invoke('save-text-layer', index, frames),
 
