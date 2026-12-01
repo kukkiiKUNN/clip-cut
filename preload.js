@@ -2,7 +2,6 @@
 // 画面（src/app.js）からは window.api.〇〇 で使える
 
 const { contextBridge, ipcRenderer, webUtils } = require('electron')
-const { pathToFileURL } = require('url')
 
 contextBridge.exposeInMainWorld('api', {
   getVersion: () => ipcRenderer.invoke('get-version'),
@@ -15,7 +14,8 @@ contextBridge.exposeInMainWorld('api', {
   missingFiles: (paths) => ipcRenderer.invoke('missing-files', paths),
 
   // ファイルの場所 → <video>で読める形に
-  toUrl: (filePath) => pathToFileURL(filePath).href,
+  // （日本語やスペース、# が入った名前でも大丈夫なように変換）
+  toUrl: (filePath) => 'file://' + filePath.split('/').map(encodeURIComponent).join('/'),
   // ドラッグされたファイル → ファイルの場所
   pathOf: (file) => webUtils.getPathForFile(file),
 
