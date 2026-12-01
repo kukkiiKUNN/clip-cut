@@ -4,17 +4,26 @@
 name: リリース
 
 on:
+  # タグ（v0.1.7 など）が来たら動く：Claude がタグを送ったとき
+  push:
+    tags: ['v*']
+  # GitHub のページで Release を Publish したときも動く
   release:
     types: [published]
 
 permissions:
   contents: write
 
+# 同じバージョンで2回動いたら、あとのほうだけ残す
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-latest   # Apple Silicon のMac（最新）
     env:
-      TAG: ${{ github.event.release.tag_name }}
+      TAG: ${{ github.event.release.tag_name || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: コードを取ってくる（前のタグも見たいので全部）
@@ -56,6 +65,9 @@ jobs:
             require('fs').writeFileSync('dist/update.json', JSON.stringify({ version: '$V', base }))
             console.log(base)
           "
+
+      - name: Releaseがまだなければ作る
+        run: gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes ""
 
       - name: Releaseにファイルを付ける
         run: gh release upload "$TAG" dist/*.zip dist/*.dmg dist/*-app.asar dist/update.json --clobber
