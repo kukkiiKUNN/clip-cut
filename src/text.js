@@ -13,14 +13,16 @@ const FONTS = {
 
 const IN_ANIMS = {
   none: 'なし', fade: 'フェード', pop: 'ポップ', up: '下から', down: '上から',
-  left: '右から', right: '左から', zoom: 'ズーム', type: 'タイピング'
+  left: '右から', right: '左から', zoom: 'ズーム', type: 'タイピング',
+  blurzoom: 'ぼかしズーム', glitch: 'グリッチ'
 }
 const OUT_ANIMS = {
   none: 'なし', fade: 'フェード', pop: 'しぼむ', up: '上へ', down: '下へ',
-  left: '左へ', right: '右へ', zoom: 'ズームアウト'
+  left: '左へ', right: '右へ', zoom: 'ズームアウト',
+  blurzoom: 'ぼかしズーム', glitch: 'グリッチ'
 }
 const LOOP_ANIMS = {
-  none: 'なし', sway: 'ゆらゆら', blink: '点滅', bounce: 'ぴょんぴょん', shake: 'ぶるぶる', pulse: 'ドクドク'
+  none: 'なし', sway: 'ゆらゆら', blink: '点滅', bounce: 'ぴょんぴょん', shake: 'ぶるぶる', pulse: 'ドクドク', glitch: 'グリッチ'
 }
 
 // 見た目のお手本
@@ -30,7 +32,8 @@ const TEXT_STYLES = {
   'ゲーム': { color: '#ffd400', stroke: 9, strokeColor: '#1a1a1a', glow: '', bg: '', bold: true, font: 'Impact' },
   'ネオン': { color: '#ffffff', stroke: 0, strokeColor: '#000000', glow: '#00e5ff', bg: '', bold: true, font: 'Avenir' },
   '帯': { color: '#ffffff', stroke: 0, strokeColor: '#000000', glow: '', bg: '#000000', bold: true, font: 'ゴシック' },
-  'ピンク': { color: '#ff2d7a', stroke: 7, strokeColor: '#ffffff', glow: '', bg: '', bold: true, font: '丸ゴシック' }
+  'ピンク': { color: '#ff2d7a', stroke: 7, strokeColor: '#ffffff', glow: '', bg: '', bold: true, font: '丸ゴシック' },
+  'モンタージュ': { color: '#ffffff', stroke: 0, strokeColor: '#000000', glow: '', bg: '', shadow: '#000000', bold: true, italic: true, font: 'Impact' }
 }
 
 function newText(id, start) {
@@ -62,7 +65,7 @@ function ease(p) {
 
 // t秒目（テキストが出てから）の動き
 function textLook(item, t) {
-  const look = { alpha: 1, dx: 0, dy: 0, scale: 1, rot: 0, chars: Infinity }
+  const look = { alpha: 1, dx: 0, dy: 0, scale: 1, rot: 0, chars: Infinity, blur: 0, glitch: 0 }
 
   // 出るとき
   if (item.inAnim !== 'none' && t < item.inDur) {
@@ -80,6 +83,8 @@ function textLook(item, t) {
     if (a === 'right') { look.dx = -(1 - p) * 0.2; look.alpha = p }
     if (a === 'zoom') { look.scale = 2 - p; look.alpha = p }
     if (a === 'type') look.chars = Math.floor(raw * [...item.text].length)
+    if (a === 'blurzoom') { look.scale = 1.8 - 0.8 * p; look.blur = 1 - p; look.alpha = limit01(raw * 2) }
+    if (a === 'glitch') { look.glitch = 1 - raw; look.alpha = flicker(t) ? 0.3 : 1 }
   }
 
   // 消えるとき
@@ -94,6 +99,8 @@ function textLook(item, t) {
     if (a === 'left') { look.dx -= p * 0.2; look.alpha *= 1 - p }
     if (a === 'right') { look.dx += p * 0.2; look.alpha *= 1 - p }
     if (a === 'zoom') { look.scale *= 1 + p; look.alpha *= 1 - p }
+    if (a === 'blurzoom') { look.scale *= 1 + p * 0.8; look.blur = Math.max(look.blur, p); look.alpha *= 1 - p }
+    if (a === 'glitch') { look.glitch = Math.max(look.glitch, p); look.alpha *= (1 - p) * (flicker(t) ? 0.3 : 1) }
   }
 
   // ずっと動く
@@ -103,8 +110,20 @@ function textLook(item, t) {
   if (l === 'bounce') look.dy -= Math.abs(Math.sin(t * 5)) * 0.03
   if (l === 'shake') { look.dx += Math.sin(t * 47) * 0.004; look.dy += Math.cos(t * 53) * 0.004 }
   if (l === 'pulse') look.scale *= 1 + Math.sin(t * 6) * 0.06
+  if (l === 'glitch' && rand(Math.floor(t * 12)) < 0.25) look.glitch = Math.max(look.glitch, 0.6)
 
   return look
+}
+
+// いつ見ても同じになる「ランダム」（プレビューと書き出しでそろえるため）
+function rand(n) {
+  const x = Math.sin(n * 12.9898) * 43758.5453
+  return x - Math.floor(x)
+}
+
+// グリッチ中にチカチカする？
+function flicker(t) {
+  return rand(Math.floor(t * 30) + 7) < 0.3
 }
 
 // このしゅんかん、動いてる？（書き出しのとき、止まってるところは1枚にまとめるため）
@@ -124,7 +143,7 @@ function drawText(ctx, item, t, W, H) {
   const size = item.size * k
 
   ctx.save()
-  ctx.font = `${item.bold ? 'bold ' : ''}${size}px ${FONTS[item.font] || FONTS['ゴシック']}`
+  ctx.font = `${item.italic ? 'italic ' : ''}${item.bold ? 'bold ' : ''}${size}px ${FONTS[item.font] || FONTS['ゴシック']}`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
 
@@ -141,9 +160,13 @@ function drawText(ctx, item, t, W, H) {
   const lines = shown.split('\n')
 
   ctx.globalAlpha = limit01(look.alpha)
-  ctx.translate(cx, cy)
+  // グリッチ：横にガタッとずれる
+  const g = look.glitch
+  const gx = g > 0 ? (rand(Math.floor(t * 30)) - 0.5) * size * 0.4 * g : 0
+  ctx.translate(cx + gx, cy)
   ctx.rotate(look.rot)
   ctx.scale(look.scale, look.scale)
+  if (look.blur > 0) ctx.filter = `blur(${(look.blur * size * 0.25).toFixed(1)}px)`
 
   // 背景の帯
   if (item.bg) {
@@ -170,11 +193,42 @@ function drawText(ctx, item, t, W, H) {
       ctx.shadowColor = item.glow
       ctx.shadowBlur = size * 0.5
     }
+    // 影
+    if (item.shadow && !item.glow) {
+      ctx.shadowColor = item.shadow
+      ctx.shadowBlur = size * 0.15
+      ctx.shadowOffsetX = size * 0.06
+      ctx.shadowOffsetY = size * 0.08
+    }
+    // グリッチ：赤と水色がずれて見える
+    if (g > 0) {
+      const a = ctx.globalAlpha
+      ctx.globalAlpha = a * 0.85
+      ctx.fillStyle = '#ff2d55'
+      ctx.fillText(line, -size * 0.08 * g, y)
+      ctx.fillStyle = '#00e5ff'
+      ctx.fillText(line, size * 0.08 * g, y)
+      ctx.globalAlpha = a
+    }
     ctx.fillStyle = item.color
     ctx.fillText(line, 0, y)
     if (item.glow) ctx.fillText(line, 0, y) // 2回描くと光が強くなる
     ctx.shadowBlur = 0
+    ctx.shadowOffsetX = 0
+    ctx.shadowOffsetY = 0
   })
+
+  // グリッチ：赤い線がちらっと出る
+  if (g > 0) {
+    ctx.fillStyle = '#ff2d55'
+    for (let i = 0; i < 3; i++) {
+      const n = Math.floor(t * 30) * 3 + i
+      if (rand(n + 1) > g) continue
+      const ly = (rand(n + 2) - 0.5) * boxH * 1.4
+      const lw = boxW * (0.3 + rand(n + 3) * 0.9)
+      ctx.fillRect(-lw / 2 + (rand(n + 4) - 0.5) * boxW * 0.6, ly, lw, Math.max(2, size * 0.03))
+    }
+  }
   ctx.restore()
 
   return { x: cx - boxW / 2, y: cy - boxH / 2, w: boxW, h: boxH }

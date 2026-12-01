@@ -3,7 +3,7 @@
 
 let tool = 'media'                         // 左で開いているタブ
 let drawerOpen = true                      // （前のバージョンの名残：いつも true）
-let itab = { clip: 'video', text: 'text', audio: 'audio', none: 'detail' } // 右のタブ（選んでるものごと）
+let itab = { clip: 'video', text: 'text', audio: 'audio', join: 'trans', none: 'detail' } // 右のタブ（選んでるものごと）
 let pickedPoint = { speed: 0, volume: 0 }  // カーブで選んでいる点の番号
 let dragPoint = null                       // ドラッグ中の点
 let allBlur = 0                            // 動画全体のモーションブラー
@@ -12,7 +12,8 @@ let editingAudio = null                    // 今フォームに出している�
 
 // 右のインスペクターのタブ
 const ITABS = {
-  clip: [['video', '動画'], ['speed', '速度'], ['volume', '音声'], ['effect', 'エフェクト'], ['trans', 'つなぎ目']],
+  clip: [['video', '動画'], ['speed', '速度'], ['volume', '音声'], ['filter', 'フィルター'], ['effect', 'エフェクト']],
+  join: [['trans', 'トランジション']],
   text: [['text', 'テキスト'], ['anim', 'アニメーション']],
   audio: [['audio', '音声']],
   none: [['detail', '詳細']]
@@ -21,7 +22,7 @@ const ITABS = {
 // 左のカテゴリ
 const CATS = {
   media: ['メディア'], audio: ['自分の音'], text: ['テキスト', 'スタイル'], caption: ['自動字幕'],
-  effect: ['動画エフェクト'], trans: ['トランジション'], highlight: ['ハイライト']
+  effect: ['動画エフェクト'], filter: ['フィルター'], trans: ['トランジション'], highlight: ['ハイライト']
 }
 
 // 速度と音量の設定（ほとんど同じ作りなので、まとめて書く）
@@ -278,7 +279,12 @@ function drawCurve(kind, c) {
 // ===== パネルを今の状態に合わせる =====
 
 // 今、何を選んでる？
+function pickedJoinClip() {
+  return timeline.find((c) => c.id === pickedJoin) || null
+}
+
 function selMode() {
+  if (pickedJoinClip()) return 'join'
   if (pickedClip()) return 'clip'
   if (pickedTextItem()) return 'text'
   if (pickedAudioItem()) return 'audio'
@@ -294,7 +300,9 @@ function drawPanel() {
   if (tool === 'highlight') drawHlList()
   const c = pickedClip()
   $$('#fxList .fx').forEach((el) => el.classList.toggle('on', !!c && el.dataset.v === (c.effect ? c.effect.type : 'none')))
-  $$('#transList .fx').forEach((el) => el.classList.toggle('on', !!c && el.dataset.v === (c.trans ? c.trans.type : 'none')))
+  const j = pickedJoinClip()
+  $$('#transList .fx').forEach((el) => el.classList.toggle('on', !!j && el.dataset.v === (j.trans ? j.trans.type : 'none')))
+  $$('#filterList .fx').forEach((el) => el.classList.toggle('on', !!c && el.dataset.v === (c.filter ? c.filter.type : 'none')))
 
   // 右：インスペクター
   const mode = selMode()
@@ -315,8 +323,9 @@ function drawPanel() {
     if (cur === 'video') drawTfPane(c)
     if (cur === 'speed' || cur === 'volume') drawKind(cur, c)
     if (cur === 'effect') drawFxPane(c)
-    if (cur === 'trans') drawTransPane(c)
+    if (cur === 'filter') drawFilterPane(c)
   }
+  if (mode === 'join') drawTransPane(pickedJoinClip())
   if (mode === 'text') drawTextPane(cur)
   if (mode === 'audio') drawAudioPane()
   if (mode === 'none') drawDetail()
@@ -368,18 +377,21 @@ function drawPanelHead() {
 function focusClip() {
   pickedText = null
   pickedAudio = null
+  pickedJoin = null
 }
 
 // 音を選んだとき
 function focusAudio() {
   picked = null
   pickedText = null
+  pickedJoin = null
 }
 
 // テキストを選んだとき
 function focusText() {
   picked = null
   pickedAudio = null
+  pickedJoin = null
 }
 
 // ===== テキストの引き出し =====
@@ -415,10 +427,11 @@ function drawTextPane(cur) {
       <div class="sub">文字</div>
       <div class="row2"><span>フォント</span><select data-k="font">${Object.keys(FONTS).map((f) => `<option>${f}</option>`).join('')}</select></div>
       <div class="row2"><span>大きさ</span><input type="range" data-k="size" min="20" max="300"><b class="num" data-show="size"></b></div>
-      <div class="row2"><span>色</span><input type="color" data-k="color"><label class="dim"><input type="checkbox" data-k="bold"> 太字</label></div>
+      <div class="row2"><span>色</span><input type="color" data-k="color"><label class="dim"><input type="checkbox" data-k="bold"> 太字</label><label class="dim"><input type="checkbox" data-k="italic"> ななめ</label></div>
       <div class="row2"><span>ふち</span><input type="range" data-k="stroke" min="0" max="20"><input type="color" data-k="strokeColor"></div>
       <div class="row2"><span>光る</span><input type="checkbox" data-on="glow"><input type="color" data-k="glow"></div>
       <div class="row2"><span>背景</span><input type="checkbox" data-on="bg"><input type="color" data-k="bg"></div>
+      <div class="row2"><span>影</span><input type="checkbox" data-on="shadow"><input type="color" data-k="shadow"></div>
       <div class="sub">タイミング（秒）</div>
       <div class="row2"><span>出る時間</span><input type="number" data-k="start" min="0" step="0.1"></div>
       <div class="row2"><span>長さ</span><input type="number" data-k="length" min="0.2" step="0.1"></div>
@@ -449,7 +462,7 @@ function drawTextPane(cur) {
         if (k === 'length') v = Math.max(0.2, v)
         item[k] = v
         // 光る・背景は、色を選んだら自動でオンにする
-        if (k === 'glow' || k === 'bg') box.querySelector(`[data-on="${k}"]`).checked = true
+        if (k === 'glow' || k === 'bg' || k === 'shadow') box.querySelector(`[data-on="${k}"]`).checked = true
         changed()
       })
     })
@@ -649,12 +662,23 @@ function setupTfPane() {
 
 // ===== トランジション（つなぎ目）=====
 
+// つなぎ目にトランジションを付ける（前のクリップをおぼえておく）
+function setTrans(c, trans) {
+  const i = timeline.indexOf(c)
+  c.trans = trans && i > 0 ? { ...trans, prev: timeline[i - 1].id } : null
+}
+
+function removeJoin() {
+  const c = pickedJoinClip()
+  if (!c) return
+  save()
+  c.trans = null
+  changed()
+}
+
 function drawTransPane(c) {
   const i = timeline.indexOf(c)
-  const first = i === 0
-  $('transNote').textContent = first
-    ? '最初のクリップの前にはつけられないよ。2つ目より後ろのクリップを選んでね'
-    : `「${timeline[i - 1].name}」→「${c.name}」のつなぎ目`
+  $('transNote').textContent = `「${timeline[i - 1].name}」→「${c.name}」のつなぎ目`
   const type = c.trans ? c.trans.type : 'none'
   $('transName').textContent = 'いま：' + TRANSITIONS[type]
   const dur = c.trans ? c.trans.dur : 0.5
@@ -668,32 +692,26 @@ function setupTransPane() {
     .join('')
   $$('#transList .fx').forEach((el) => {
     el.onclick = () => {
-      const c = pickedClip()
-      if (!c) return toast('先にタイムラインのクリップを選んでね')
-      if (timeline.indexOf(c) === 0) return toast('最初のクリップの前には付けられないよ。2つ目より後ろを選んでね')
+      const c = pickedJoinClip()
+      if (!c) return toast('先にタイムラインのつなぎ目のボタンを押して選んでね')
       save()
-      c.trans = el.dataset.v === 'none' ? null : { type: el.dataset.v, dur: c.trans ? c.trans.dur : 0.5 }
-      itab.clip = 'trans'
+      setTrans(c, el.dataset.v === 'none' ? null : { type: el.dataset.v, dur: c.trans ? c.trans.dur : 0.5 })
       changed()
     }
   })
   $('transDur').addEventListener('pointerdown', () => save())
   $('transDur').oninput = () => {
-    const c = pickedClip()
-    if (!c.trans) c.trans = { type: 'fade', dur: 0.5 }
+    const c = pickedJoinClip()
+    if (!c.trans) setTrans(c, { type: 'fade', dur: 0.5 })
     c.trans.dur = Number($('transDur').value)
     changed()
   }
-  $('transRemove').onclick = () => {
-    save()
-    pickedClip().trans = null
-    changed()
-  }
+  $('transRemove').onclick = removeJoin
   $('transAllBtn').onclick = () => {
-    const c = pickedClip()
+    const c = pickedJoinClip()
     save()
     timeline.forEach((x, i) => {
-      if (i > 0) x.trans = c.trans ? { ...c.trans } : null
+      if (i > 0) setTrans(x, c.trans ? { ...c.trans } : null)
     })
     changed()
     toast('全部のつなぎ目に付けたよ')
@@ -708,6 +726,10 @@ function drawFxPane(c) {
   const power = c.effect ? c.effect.power : 60
   if (!isFocused($('fxPower'))) $('fxPower').value = power
   $('fxPowerText').textContent = power
+  if (!isFocused($('fadeIn'))) $('fadeIn').value = c.fadeIn || 0
+  if (!isFocused($('fadeOut'))) $('fadeOut').value = c.fadeOut || 0
+  $('fadeInText').textContent = (c.fadeIn || 0).toFixed(1) + 's'
+  $('fadeOutText').textContent = (c.fadeOut || 0).toFixed(1) + 's'
   if (!isFocused($('clipBlur'))) $('clipBlur').value = c.blur || 0
   $('clipBlurText').textContent = c.blur || 0
 }
@@ -738,6 +760,55 @@ function setupFxPane() {
   $('fxRemove').onclick = () => {
     save()
     pickedClip().effect = null
+    changed()
+  }
+}
+
+// ===== フィルター =====
+
+function drawFilterPane(c) {
+  const type = c.filter ? c.filter.type : 'none'
+  $('filterName').textContent = type === 'none' ? 'フィルターなし' : 'いま：' + FILTERS[type]
+  const power = c.filter ? c.filter.power : 80
+  if (!isFocused($('filterPower'))) $('filterPower').value = power
+  $('filterPowerText').textContent = power
+  if (!isFocused($('grain'))) $('grain').value = c.grain || 0
+  $('grainText').textContent = c.grain || 0
+}
+
+function setupFilterPane() {
+  $('filterList').innerHTML = Object.entries(FILTERS)
+    .map(([v, name]) => `<button class="fx f" data-v="${v}"><div class="mini"><i></i></div>${name}</button>`)
+    .join('')
+  $$('#filterList .fx').forEach((el) => {
+    el.onclick = () => {
+      const c = pickedClip()
+      if (!c) return toast('先にタイムラインのクリップを選んでね')
+      save()
+      c.filter = el.dataset.v === 'none' ? null : { type: el.dataset.v, power: c.filter ? c.filter.power : 80 }
+      itab.clip = 'filter'
+      changed()
+    }
+  })
+  // スライダー1本ぶんの作り（動かしたら見た目だけ更新して、あとで保存）
+  const slider = (id, put) => {
+    $(id).addEventListener('pointerdown', () => save())
+    $(id).oninput = () => {
+      const c = pickedClip()
+      if (!c) return
+      put(c, Number($(id).value))
+      drawPanel()
+      drawLayers()
+      saveSoon()
+    }
+  }
+  slider('filterPower', (c, v) => c.filter && (c.filter.power = v))
+  slider('grain', (c, v) => (c.grain = v))
+  slider('fadeIn', (c, v) => (c.fadeIn = v))
+  slider('fadeOut', (c, v) => (c.fadeOut = v))
+  $('filterRemove').onclick = () => {
+    save()
+    pickedClip().filter = null
     changed()
   }
 }
@@ -855,6 +926,7 @@ function setupPanel() {
   setupTfPane()
   setupTransPane()
   setupFxPane()
+  setupFilterPane()
   setupCanvasPane()
 
   // 左はしのアイコン：押したら開く、もう一回押したら閉じる
@@ -885,10 +957,12 @@ function setupPanel() {
     if (st.stroke) b.style.webkitTextStroke = `1px ${st.strokeColor}`
     if (st.glow) b.style.textShadow = `0 0 8px ${st.glow}`
     if (st.bg) b.style.background = st.bg
+    if (st.shadow) b.style.textShadow = `2px 3px 3px ${st.shadow}`
+    if (st.italic) b.style.fontStyle = 'italic'
     b.onclick = () => {
       save()
       const it = pickedTextItem()
-      if (it) Object.assign(it, st)
+      if (it) Object.assign(it, { shadow: '', italic: false }, st)
       else addText(st)
       changed()
     }

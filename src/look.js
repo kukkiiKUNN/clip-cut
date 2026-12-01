@@ -9,7 +9,8 @@ const RATIOS = {
 }
 
 const TRANSITIONS = {
-  none: 'なし', fade: 'フェード', fadeblack: '黒フェード', fadewhite: '白フラッシュ',
+  none: 'なし', fade: 'フェード', fadeblack: '黒フェード', fadewhite: '白フラッシュ', blur: 'ぼかし',
+  whipleft: 'ウィップ左', whipright: 'ウィップ右',
   slideleft: 'スライド左', slideright: 'スライド右', slideup: 'スライド上',
   wipeleft: 'ワイプ左', wiperight: 'ワイプ右', circleopen: '円', zoomin: 'ズーム'
 }
@@ -17,6 +18,66 @@ const TRANSITIONS = {
 const EFFECTS = {
   none: 'なし', shake: '揺れ', punch: 'ズームパンチ', pulse: 'ドクドク',
   glitch: 'グリッチ', flash: 'フラッシュ', vignette: 'ふち暗く'
+}
+
+// ===== フィルター（色の雰囲気）=====
+// 色を「3×3の表（行列）」と「明るさ・コントラスト」で表す。
+// プレビュー（SVGのフィルター）と書き出し（ffmpeg の colorchannelmixer と lutrgb）で同じ数字を使う。
+
+const FILTERS = {
+  none: 'なし', mono: 'モノクロ', film: 'フィルム', sepia: 'セピア',
+  warm: '暖色', cool: '寒色', vivid: 'ビビッド', night: 'ナイト'
+}
+
+const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1]
+
+// 2つの表をかけ算（a のあとに b をかける）
+function mul3(b, a) {
+  const r = []
+  for (let i = 0; i < 3; i++)
+    for (let j = 0; j < 3; j++) r.push(b[i * 3] * a[j] + b[i * 3 + 1] * a[3 + j] + b[i * 3 + 2] * a[6 + j])
+  return r
+}
+
+// あざやかさ（s = 0 で白黒、1 でそのまま）
+function satM(s) {
+  return [
+    0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s,
+    0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s,
+    0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s
+  ]
+}
+
+// セピア（k = 0〜1）
+function sepiaM(k) {
+  const q = 1 - k
+  return [
+    0.393 + 0.607 * q, 0.769 - 0.769 * q, 0.189 - 0.189 * q,
+    0.349 - 0.349 * q, 0.686 + 0.314 * q, 0.168 - 0.168 * q,
+    0.272 - 0.272 * q, 0.534 - 0.534 * q, 0.131 + 0.869 * q
+  ]
+}
+
+// 赤・緑・青をそれぞれ何倍にするか
+function tintM(r, g, b) {
+  return [r, 0, 0, 0, g, 0, 0, 0, b]
+}
+
+// フィルターの中身 { m: 色の表, con: コントラスト, bri: 明るさ, grain: ざらざら(0〜1) }
+function filterLook(c) {
+  const f = c.filter || {}
+  const k = (f.power === undefined ? 80 : f.power) / 100
+  let m = I3
+  let con = 1
+  let bri = 1
+  if (f.type === 'mono') m = satM(1 - k)
+  if (f.type === 'film') { m = mul3(sepiaM(0.3 * k), satM(1 - 0.7 * k)); con = 1 + 0.12 * k }
+  if (f.type === 'sepia') m = sepiaM(k)
+  if (f.type === 'warm') m = tintM(1 + 0.12 * k, 1 + 0.02 * k, 1 - 0.15 * k)
+  if (f.type === 'cool') m = tintM(1 - 0.12 * k, 1 + 0.02 * k, 1 + 0.15 * k)
+  if (f.type === 'vivid') { m = satM(1 + 0.6 * k); con = 1 + 0.1 * k }
+  if (f.type === 'night') { m = mul3(tintM(0.85, 1, 1.12), satM(1 - 0.5 * k)); bri = 1 - 0.25 * k; con = 1 + 0.15 * k }
+  return { m, con, bri, grain: (c.grain || 0) / 100, on: !!f.type && f.type !== 'none' }
 }
 
 // 書き出しの大きさ（size = 短いほうの辺）
@@ -126,5 +187,5 @@ function effectExpr(c, v) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { RATIOS, TRANSITIONS, EFFECTS, canvasSize, fitSize, tfAt, effectMove, keyExpr, effectExpr, num }
+  module.exports = { RATIOS, TRANSITIONS, EFFECTS, FILTERS, filterLook, canvasSize, fitSize, tfAt, effectMove, keyExpr, effectExpr, num }
 }

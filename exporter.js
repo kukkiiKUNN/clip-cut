@@ -147,7 +147,20 @@ function clipVideo(c, i, W, H, fps, bg, hide) {
   const s = `(${look.keyExpr(c, 's', 't')})*${ex.zoom}`
   const x = `(${look.keyExpr(c, 'x', 't')}+${ex.dx})`
   const y = `(${look.keyExpr(c, 'y', 't')}+${ex.dy})`
-  f += `[s${i}]scale=${fit.w}:${fit.h},setsar=1,format=rgba`
+  f += `[s${i}]scale=${fit.w}:${fit.h},setsar=1`
+
+  // フィルター（色の表・明るさ・コントラスト）とざらざら
+  const fl = look.filterLook(c)
+  if (fl.on) {
+    const n = ['rr', 'rg', 'rb', 'gr', 'gg', 'gb', 'br', 'bg', 'bb']
+    f += ',colorchannelmixer=' + n.map((k, j) => `${k}=${num(fl.m[j])}`).join(':')
+    if (fl.con !== 1 || fl.bri !== 1) {
+      const e = `'clip((val*${num(fl.bri)}-128)*${num(fl.con)}+128,0,255)'`
+      f += `,lutrgb=r=${e}:g=${e}:b=${e}`
+    }
+  }
+  if (fl.grain > 0) f += `,noise=alls=${Math.round(fl.grain * 40)}:allf=t`
+  f += ',format=rgba'
   if (r !== '0') f += `,rotate=a='(${r})*PI/180':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)'`
   f += `,scale=w='max(2,iw*${s})':h='max(2,ih*${s})':eval=frame[f${i}];`
   f += `[b${i}][f${i}]overlay=x='${x}*W-w/2':y='${y}*H-h/2':eval=frame:shortest=1`
@@ -158,6 +171,10 @@ function clipVideo(c, i, W, H, fps, bg, hide) {
   if (e.type === 'glitch') f += `,rgbashift=rh=${Math.round(W * 0.008 * k)}:bh=${-Math.round(W * 0.008 * k)}`
   if (e.type === 'vignette') f += `,vignette=angle=${num((Math.PI / 3) * k)}`
   if (e.type === 'flash') f += `,fade=t=in:st=0:d=${num(0.1 + 0.5 * k)}:color=white`
+
+  // クリップのフェードイン／アウト（黒から・黒へ）
+  if (c.fadeIn > 0) f += `,fade=t=in:st=0:d=${num(c.fadeIn)}`
+  if (c.fadeOut > 0) f += `,fade=t=out:st=${num(Math.max(0, curve.clipLength(c) - c.fadeOut))}:d=${num(c.fadeOut)}`
 
   f += `,format=yuv420p,fps=${fps},settb=AVTB,trim=duration=${len}[v${i}];`
   return f
@@ -206,7 +223,18 @@ function makeArgs(clips, sounds, options, savePath, encoder) {
     const c = clips[i]
     const d = c.td || 0
     if (d > 0) {
-      filter += `[${v}][v${i}]xfade=transition=${c.ttype}:duration=${num(d)}:offset=${num(time - d)}[vj${i}];`
+      const o = time - d // トランジションが始まる時間
+      const win = `enable='between(t,${num(o)},${num(o + d)})'`
+      if (c.ttype === 'blur') {
+        // ぼかし：まざりながら、そのあいだだけぼかす
+        filter += `[${v}][v${i}]xfade=transition=fade:duration=${num(d)}:offset=${num(o)},gblur=sigma=${num(W / 120)}:${win}[vj${i}];`
+      } else if (c.ttype === 'whipleft' || c.ttype === 'whipright') {
+        // ウィップ：スライドしながら、そのあいだだけ横にブレる
+        const t = c.ttype === 'whipleft' ? 'slideleft' : 'slideright'
+        filter += `[${v}][v${i}]xfade=transition=${t}:duration=${num(d)}:offset=${num(o)},avgblur=sizeX=${Math.round(W / 25)}:sizeY=1:${win}[vj${i}];`
+      } else {
+        filter += `[${v}][v${i}]xfade=transition=${c.ttype}:duration=${num(d)}:offset=${num(o)}[vj${i}];`
+      }
       filter += `[${a}][a${i}]acrossfade=d=${num(d)}[aj${i}];`
     } else {
       filter += `[${v}][v${i}]concat=n=2:v=1:a=0[vj${i}];`

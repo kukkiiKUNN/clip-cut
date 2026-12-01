@@ -816,3 +816,78 @@ button[data-icon] { display: inline-flex; align-items: center; justify-content: 
 .lib-body { position: relative; }
 #popTools.pop-tab { position: absolute; left: 8px; bottom: 8px; width: 34px; height: 30px; padding: 0; background: var(--panel2); color: var(--dim); }
 #popTools.pop-tab:hover { color: var(--text); }
+
+.fx-grain { position: absolute; inset: 0; opacity: 0; pointer-events: none; mix-blend-mode: overlay; background-size: 160px 160px; }
+.fx-fade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+
+/* つなぎ目のボタン：クリップの上に出して、かぶらないように */
+#track { margin-top: 36px; }
+.tmark {
+  top: -32px; margin: 0 0 0 -14px;
+  width: 28px; height: 26px; border-radius: 7px;
+  background: #e8e8ec; color: #111;
+  border: 2px solid transparent;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .5);
+}
+.tmark.none { background: var(--panel2); color: var(--text); opacity: .75; }
+#track:hover .tmark.none, .tmark.none:hover { opacity: 1; }
+.tmark.picked { border-color: var(--accent); color: var(--accent); background: #0b2a30; opacity: 1; }
+.tmark::after { content: ""; position: absolute; left: 50%; bottom: -8px; width: 2px; height: 6px; margin-left: -1px; background: inherit; }
+
+/* ===== 起動画面 ===== */
+#splash {
+  position: fixed; inset: 0; z-index: 9999;
+  background: radial-gradient(circle at 50% 45%, #0d1c22, #08090c 70%);
+  display: grid; place-items: center;
+  -webkit-app-region: drag;
+  transition: opacity .6s;
+}
+#splash.out { opacity: 0; pointer-events: none; }
+#goo {
+  position: absolute; inset: 0;
+  filter: url(#gooF) drop-shadow(0 0 40px rgba(31, 209, 230, .45));
+  opacity: .9;
+}
+.sp-box { position: relative; text-align: center; display: grid; gap: 14px; justify-items: center; }
+.sp-logo {
+  font-size: 64px; font-weight: 800; letter-spacing: -1px; color: #fff;
+  text-shadow: 0 4px 30px rgba(0, 0, 0, .6);
+}
+.sp-logo span { color: #fff; font-weight: 300; }
+#spText { color: #e9fbff; font-size: 13px; min-height: 18px; text-shadow: 0 1px 6px rgba(0, 0, 0, .8); }
+.sp-bar { width: 220px; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .15); overflow: hidden; }
+#spFill { width: 30%; height: 100%; background: #fff; border-radius: 4px; animation: spRun 1.1s ease-in-out infinite; }
+#splash.loading #spFill { animation: none; transition: width .2s; }
+#splash.has-new:not(.loading) .sp-bar { display: none; }
+@keyframes spRun { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.sp-btns { display: flex; gap: 8px; -webkit-app-region: no-drag; }
+.sp-btns button { -webkit-app-region: no-drag; }
+#spUpdate { padding: 10px 28px; font-size: 14px; }
+#spSkip { background: transparent; color: #cfeff4; border: 1px solid rgba(255,255,255,.25); }
+
+/* フィルターのお手本 */
+.fx.f .mini i { inset: 0; border-radius: 0; background: linear-gradient(135deg, #2bb8d0 0%, #ffcf5a 50%, #ff4f7a 100%); }
+.fx.f[data-v="mono"] .mini i { filter: grayscale(1); }
+.fx.f[data-v="film"] .mini i { filter: sepia(.45) saturate(.55) contrast(1.15); }
+.fx.f[data-v="sepia"] .mini i { filter: sepia(1); }
+.fx.f[data-v="warm"] .mini i { filter: sepia(.3) saturate(1.3) hue-rotate(-10deg); }
+.fx.f[data-v="cool"] .mini i { filter: saturate(.8) hue-rotate(25deg) brightness(.95); }
+.fx.f[data-v="vivid"] .mini i { filter: saturate(1.9) contrast(1.1); }
+.fx.f[data-v="night"] .mini i { filter: brightness(.55) saturate(.6) hue-rotate(40deg); }
+/* ぼかし・ウィップのお手本 */
+.fx.t[data-v="blur"] .mini i { animation-name: t-blurout; } .fx.t[data-v="blur"] .mini b { animation-name: t-blurin; }
+.fx.t[data-v="whipleft"] .mini i { animation-name: t-whipoutl; } .fx.t[data-v="whipleft"] .mini b { opacity: 1; animation-name: t-whipinr; }
+.fx.t[data-v="whipright"] .mini i { animation-name: t-whipoutr; } .fx.t[data-v="whipright"] .mini b { opacity: 1; animation-name: t-whipinl; }
+@keyframes t-blurout { 0%, 30% { filter: none; } 50% { filter: blur(5px); } 70%, 100% { filter: blur(5px); opacity: 0; } }
+@keyframes t-blurin { 0%, 40% { opacity: 0; filter: blur(5px); } 70%, 100% { opacity: 1; filter: none; } }
+@keyframes t-whipoutl { 0%, 35% { transform: none; filter: none; } 55%, 100% { transform: translateX(-100%); filter: blur(4px); } }
+@keyframes t-whipinr { 0%, 35% { transform: translateX(100%); filter: blur(4px); } 55% { filter: blur(4px); } 70%, 100% { transform: none; filter: none; } }
+@keyframes t-whipoutr { 0%, 35% { transform: none; filter: none; } 55%, 100% { transform: translateX(100%); filter: blur(4px); } }
+@keyframes t-whipinl { 0%, 35% { transform: translateX(-100%); filter: blur(4px); } 55% { filter: blur(4px); } 70%, 100% { transform: none; filter: none; } }
+/* タブが8個になったので、はみ出さないように均等に並べる */
+#tabs { display: flex; }
+#tabs button { flex: 1 1 0; min-width: 0; padding: 5px 2px; font-size: 9.5px; white-space: nowrap; }
+#tabs button span { overflow: hidden; text-overflow: clip; max-width: 100%; }
+#tabs { gap: 0; padding: 6px 4px 4px; }
+#tabs button { padding: 5px 0; letter-spacing: -0.4px; }
+#tabs button { flex: 1 1 auto; }

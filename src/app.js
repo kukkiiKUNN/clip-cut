@@ -29,6 +29,7 @@ let waiting = {}     // これから作るブラー付きプレビュー
 let proxyTimer = null
 let audios = []      // BGM・効果音 { id, path, name, length, from, to, start, volume, fadeIn, fadeOut }
 let pickedAudio = null // 選んでいる音のid
+let pickedJoin = null  // 選んでいるつなぎ目（そのうしろのクリップのid）
 let audioEls = {}    // 音を鳴らす部品（idごと）
 let ratio = '16:9'   // 動画の比率
 let bg = { type: 'black', color: '#000000' } // 背景
@@ -269,7 +270,18 @@ function redo() {
 }
 
 // タイムラインが変わったら呼ぶ
+// つなぎ目のトランジションは、前のクリップが変わったら消す（並べ替え・削除のとき）
+function fixJoins() {
+  timeline.forEach((c, i) => {
+    if (!c.trans) return
+    const prev = timeline[i - 1]
+    if (!prev || c.trans.prev !== prev.id) c.trans = null
+  })
+  if (pickedJoin !== null && !timeline.some((c, i) => i > 0 && c.id === pickedJoin)) pickedJoin = null
+}
+
 function changed() {
+  fixJoins()
   drawTimeline()
   drawPanel()
   drawBusy()
@@ -292,7 +304,7 @@ function split() {
   const u = timeToU(c, spot.inside)
   const cut = sourceTime(c, spot.inside)
   const a = { ...c, id: nextId++, end: cut }
-  const b = { ...c, id: nextId++, start: cut }
+  const b = { ...c, id: nextId++, start: cut, trans: null } // 切ったところにはトランジションを付けない
   // カーブも2つに分ける
   for (const key of ['speedCurve', 'volumeCurve']) {
     if (c[key]) [a[key], b[key]] = splitPoints(c[key], u)
@@ -304,6 +316,7 @@ function split() {
 
 // 選んでるクリップを消す（後ろのクリップは前につめる）
 function remove() {
+  if (pickedJoin !== null) return removeJoin()
   if (pickedText !== null) return removeText()
   if (pickedAudio !== null) return removeAudio()
   const i = timeline.findIndex((c) => c.id === picked)
@@ -538,6 +551,7 @@ function drawLayers() {
     L.style.opacity = ''
     L.style.transform = ''
     L.style.clipPath = ''
+    L.style.filter = ''
     L.style.display = P.on && P.clip ? '' : 'none'
     P.video.style.visibility = tracks.video.hide ? 'hidden' : ''
     if (!P.on || !P.clip) continue
@@ -566,6 +580,17 @@ function drawLayers() {
     if (type === 'wiperight') M.clipPath = `inset(0 ${(1 - p) * 100}% 0 0)`
     if (type === 'circleopen') M.clipPath = `circle(${p * 71}% at 50% 50%)`
     if (type === 'zoomin') { K.transform = `scale(${1 + p})`; K.opacity = 1 - p; M.opacity = p }
+    if (type === 'blur') {
+      M.opacity = p
+      K.filter = M.filter = `blur(${FW / 120}px)`
+    }
+    if (type === 'whipleft' || type === 'whipright') {
+      const s = type === 'whipleft' ? -1 : 1
+      K.transform = `translateX(${s * p * 100}%)`
+      M.transform = `translateX(${-s * (1 - p) * 100}%)`
+      $('whip').querySelector('feGaussianBlur').setAttribute('stdDeviation', `${(FW / 25) * 0.29} 0`)
+      K.filter = M.filter = 'url(#whip)'
+    }
   }
 }
 
@@ -587,17 +612,66 @@ function styleLayer(P, inside, FW, FH) {
 
   const e = c.effect || {}
   const k = (e.power === undefined ? 60 : e.power) / 100
+  const filters = []
+
+  // フィルター（色）：書き出しと同じ数字を、SVG のフィルターに入れる
+  const fl = filterLook(c)
+  if (fl.on) {
+    const cid = P === A ? 'colorA' : 'colorB'
+    const m = fl.m
+    $(cid).querySelector('feColorMatrix').setAttribute('values', `${m[0]} ${m[1]} ${m[2]} 0 0 ${m[3]} ${m[4]} ${m[5]} 0 0 ${m[6]} ${m[7]} ${m[8]} 0 0 0 0 0 1 0`)
+    $(cid).querySelectorAll('feComponentTransfer > *').forEach((fn) => {
+      fn.setAttribute('slope', fl.bri * fl.con)
+      fn.setAttribute('intercept', 0.5 * (1 - fl.con))
+    })
+    filters.push(`url(#${cid})`)
+  }
+
   const id = P === A ? 'glitchA' : 'glitchB'
   if (e.type === 'glitch') {
     const offsets = $(id).querySelectorAll('feOffset')
     offsets[0].setAttribute('dx', FW * 0.008 * k)
     offsets[1].setAttribute('dx', -FW * 0.008 * k)
-    v.style.filter = `url(#${id})`
-  } else v.style.filter = ''
+    filters.push(`url(#${id})`)
+  }
+  v.style.filter = filters.join(' ')
+
+  // ざらざら（毎回ちがう場所の模様を出して、チラチラさせる）
+  const grain = P.layer.querySelector('.fx-grain')
+  grain.style.opacity = fl.grain * 0.6
+  if (fl.grain > 0) {
+    grain.style.backgroundImage = `url(${noiseImage()})`
+    grain.style.backgroundPosition = `${Math.floor(Math.random() * 160)}px ${Math.floor(Math.random() * 160)}px`
+  }
+
+  // クリップのフェードイン／アウト（黒）
+  const len = lenOf(c)
+  let dark = 0
+  if (c.fadeIn > 0 && inside < c.fadeIn) dark = 1 - inside / c.fadeIn
+  if (c.fadeOut > 0 && inside > len - c.fadeOut) dark = Math.max(dark, 1 - (len - inside) / c.fadeOut)
+  P.layer.querySelector('.fx-fade').style.opacity = clamp(dark, 0, 1)
   P.layer.querySelector('.fx-flash').style.opacity = e.type === 'flash' ? Math.max(0, 1 - inside / (0.1 + 0.5 * k)) : 0
   P.layer.querySelector('.fx-vig').style.opacity = e.type === 'vignette' ? k : 0
 
   drawBg(P, FW, FH)
+}
+
+// ざらざら用の模様（1回だけ作る）
+let noiseUrl = null
+function noiseImage() {
+  if (noiseUrl) return noiseUrl
+  const c = document.createElement('canvas')
+  c.width = c.height = 160
+  const ctx = c.getContext('2d')
+  const img = ctx.createImageData(160, 160)
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = Math.random() * 255
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v
+    img.data[i + 3] = 255
+  }
+  ctx.putImageData(img, 0, 0)
+  noiseUrl = c.toDataURL()
+  return noiseUrl
 }
 
 // 背景（黒・色・ぼかし）
@@ -710,8 +784,8 @@ function drawTimeline() {
     if (i > 0) {
       const m = document.createElement('button')
       const has = c.trans && c.trans.type !== 'none'
-      m.className = 'tmark' + (has ? '' : ' none')
-      m.innerHTML = icon(has ? 'trans' : 'plus', 12)
+      m.className = 'tmark' + (has ? '' : ' none') + (pickedJoin === c.id ? ' picked' : '')
+      m.innerHTML = icon(has ? 'trans' : 'plus', 15)
       m.title = has ? 'トランジション：' + TRANSITIONS[c.trans.type] : 'トランジションを付ける'
       m.style.left = (startOf(i) + d / 2) * zoom + 'px'
       m.dataset.index = i
@@ -728,7 +802,7 @@ function drawTimeline() {
   drawHeads()
 
   $('splitBtn').disabled = !timeline.length
-  $('deleteBtn').disabled = picked === null && pickedText === null && pickedAudio === null
+  $('deleteBtn').disabled = picked === null && pickedText === null && pickedAudio === null && pickedJoin === null
   $('undoBtn').disabled = !past.length
   $('redoBtn').disabled = !future.length
   drawPlayhead()
@@ -1146,11 +1220,11 @@ $('inner').addEventListener('mousedown', (e) => {
   const markEl = e.target.closest('.tmark')
 
   if (markEl) {
-    // つなぎ目のボタン → そのクリップを選んで、トランジションを開く
-    picked = timeline[Number(markEl.dataset.index)].id
+    // つなぎ目のボタン → そのつなぎ目を選んで、トランジションを開く
+    pickedJoin = timeline[Number(markEl.dataset.index)].id
+    picked = null
     pickedText = null
     pickedAudio = null
-    itab.clip = 'trans'
     tool = 'trans'
     drawTimeline()
     drawPanel()
@@ -1211,6 +1285,7 @@ $('inner').addEventListener('mousedown', (e) => {
       picked = null
       pickedText = null
       pickedAudio = null
+      pickedJoin = null
       drawTimeline()
       drawPanel()
     }
@@ -1727,6 +1802,7 @@ function newer(a, b) {
 
 async function checkUpdate(byHand) {
   const r = await window.api.checkUpdate()
+  if (!r) return
   update = r.hasNew ? r : null
   $('version').classList.toggle('new', !!update)
   if (update) {
@@ -1745,11 +1821,20 @@ async function checkUpdate(byHand) {
 async function startUpdate() {
   $('updateBtn').disabled = true
   $('aboutUpdateBtn').disabled = true
+  if ($('spUpdate')) $('spUpdate').disabled = true
   const r = await window.api.doUpdate()
   if (r.ok) {
     $('updateText').textContent = '再起動するよ…'
     $('aboutStatus').textContent = '再起動するよ…'
+    if ($('spText')) $('spText').textContent = '再起動するよ…'
   } else {
+    // 起動画面で失敗したら、もう一回か、そのまま入るかを選べるように
+    if ($('spText')) {
+      $('spText').textContent = r.message + '　もう一回ためしてね'
+      $('spUpdate').disabled = false
+      $('spUpdate').textContent = 'もう一回'
+      $('spSkip').classList.remove('hidden')
+    }
     toast(r.message)
     $('updateText').textContent = 'もう一回ためしてね'
     $('aboutStatus').textContent = r.message
@@ -1766,6 +1851,11 @@ window.api.onUpdateProgress(({ got, total }) => {
   $('aboutStatus').textContent = text
   $('bar2').classList.remove('hidden')
   $('barFill2').style.width = (total ? (got / total) * 100 : 0) + '%'
+  if ($('spText')) {
+    $('spText').textContent = text
+    $('splash').classList.add('loading')
+    $('spFill').style.width = (total ? (got / total) * 100 : 0) + '%'
+  }
 })
 
 // ===== バージョン情報の画面 =====
@@ -1963,6 +2053,11 @@ async function openProject(p) {
   timeline = (p.timeline || []).map((c) => ({ ...c, id: nextId++, url: window.api.toUrl(c.path) }))
   texts = (p.texts || []).map((t) => ({ ...t, id: nextId++ }))
   audios = (p.audios || []).map((a) => ({ ...a, id: nextId++ }))
+  // つなぎ目の「前のクリップ」を新しいidにつけ直す
+  timeline.forEach((c, i) => {
+    if (c.trans && i > 0) c.trans.prev = timeline[i - 1].id
+  })
+  pickedJoin = null
   ratio = p.ratio || '16:9'
   bg = p.bg || { type: 'black', color: '#000000' }
   highlights = p.highlights || []
@@ -2103,4 +2198,19 @@ window.api.getVersion().then((v) => {
   $('version').textContent = 'v' + v
 })
 drawHome()
-setTimeout(() => checkUpdate(false), 2000)
+startUp()
+
+// 起動画面：読み込みながらアップデートを確認。あったら中に入らずにボタンを出す
+async function startUp() {
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
+  $('spText').textContent = 'アップデートを確認中…'
+  const late = wait(8000).then(() => ({ hasNew: false }))
+  // 最低1.5秒は見せる（チラッと消えないように）
+  await Promise.all([Promise.race([checkUpdate(false), late]), wait(1500)])
+  if (!update) return hideSplash()
+  $('splash').classList.add('has-new')
+  $('spText').textContent = `新しいバージョン v${update.version} があるよ（${mb(update.size)}MB${update.small ? '・すぐ終わるよ' : ''}）`
+  $('spUpdate').classList.remove('hidden')
+}
+$('spUpdate').onclick = startUpdate
+$('spSkip').onclick = hideSplash
