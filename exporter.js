@@ -115,6 +115,47 @@ function audioSpeed(c, i) {
   return text
 }
 
+// 動画を読む（速度・コマ数・クリップごとのブラー）。i = 何番目の入力か
+function sourceChain(c, i, fps) {
+  let src = `[${i}:v]setpts=PTS-STARTPTS`
+  if (c.speedCurve || (c.speed || 1) !== 1) src += `,setpts='(${speedExpr(c)})/TB'`
+  src += `,fps=${fps}`
+  if (blurFrames(c.blur) > 1) src += `,tmix=frames=${blurFrames(c.blur)}`
+  return src
+}
+
+// 色のフィルター（色の表・明るさ・コントラスト）とざらざら → 回転 → 大きさ
+function lookChain(c, W, H, more = '') {
+  const fit = look.fitSize(c.ratio || 16 / 9, W, H)
+  const ex = look.effectExpr(c, 't')
+  const r = look.keyExpr(c, 'r', 't')
+  const s = `(${look.keyExpr(c, 's', 't')})*${ex.zoom}`
+  let f = `scale=${fit.w}:${fit.h},setsar=1`
+  const fl = look.filterLook(c)
+  if (fl.on) {
+    const n = ['rr', 'rg', 'rb', 'gr', 'gg', 'gb', 'br', 'bg', 'bb']
+    f += ',colorchannelmixer=' + n.map((k, j) => `${k}=${num(fl.m[j])}`).join(':')
+    if (fl.con !== 1 || fl.bri !== 1) {
+      const e = `'clip((val*${num(fl.bri)}-128)*${num(fl.con)}+128,0,255)'`
+      f += `,lutrgb=r=${e}:g=${e}:b=${e}`
+    }
+  }
+  if (fl.grain > 0) f += `,noise=alls=${Math.round(fl.grain * 40)}:allf=t`
+  f += more
+  f += ',format=rgba'
+  if (r !== '0') f += `,rotate=a='(${r})*PI/180':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)'`
+  f += `,scale=w='max(2,iw*${s})':h='max(2,ih*${s})':eval=frame`
+  return f
+}
+
+// 動画をのせる場所の式
+function placeAt(c) {
+  const ex = look.effectExpr(c, 't')
+  const x = `(${look.keyExpr(c, 'x', 't')}+${ex.dx})`
+  const y = `(${look.keyExpr(c, 'y', 't')}+${ex.dy})`
+  return `x='${x}*W-w/2':y='${y}*H-h/2'`
+}
+
 // ===== 1つのクリップの映像 =====
 // 背景（黒・ぼかし・色）の上に、変形した動画をのせて、エフェクトをかける
 function clipVideo(c, i, W, H, fps, bg, hide) {
@@ -124,11 +165,7 @@ function clipVideo(c, i, W, H, fps, bg, hide) {
   // 映像の段が「かくす」になってるときは、黒い画面だけ
   if (hide) return `color=c=black:s=${W}x${H}:r=${fps}:d=${len},format=yuv420p,settb=AVTB[v${i}];`
 
-  // 速度・コマ数・クリップごとのブラー
-  let src = `[${i}:v]setpts=PTS-STARTPTS`
-  if (c.speedCurve || (c.speed || 1) !== 1) src += `,setpts='(${speedExpr(c)})/TB'`
-  src += `,fps=${fps}`
-  if (blurFrames(c.blur) > 1) src += `,tmix=frames=${blurFrames(c.blur)}`
+  const src = sourceChain(c, i, fps)
 
   // 背景
   if (bg.type === 'blur') {
@@ -140,30 +177,9 @@ function clipVideo(c, i, W, H, fps, bg, hide) {
     f += `color=c=${color}:s=${W}x${H}:r=${fps}:d=${len}[b${i}];`
   }
 
-  // 動画を枠にぴったりの大きさにして、回転 → 大きさ → 場所
-  const fit = look.fitSize(c.ratio || 16 / 9, W, H)
-  const ex = look.effectExpr(c, 't')
-  const r = look.keyExpr(c, 'r', 't')
-  const s = `(${look.keyExpr(c, 's', 't')})*${ex.zoom}`
-  const x = `(${look.keyExpr(c, 'x', 't')}+${ex.dx})`
-  const y = `(${look.keyExpr(c, 'y', 't')}+${ex.dy})`
-  f += `[s${i}]scale=${fit.w}:${fit.h},setsar=1`
-
-  // フィルター（色の表・明るさ・コントラスト）とざらざら
-  const fl = look.filterLook(c)
-  if (fl.on) {
-    const n = ['rr', 'rg', 'rb', 'gr', 'gg', 'gb', 'br', 'bg', 'bb']
-    f += ',colorchannelmixer=' + n.map((k, j) => `${k}=${num(fl.m[j])}`).join(':')
-    if (fl.con !== 1 || fl.bri !== 1) {
-      const e = `'clip((val*${num(fl.bri)}-128)*${num(fl.con)}+128,0,255)'`
-      f += `,lutrgb=r=${e}:g=${e}:b=${e}`
-    }
-  }
-  if (fl.grain > 0) f += `,noise=alls=${Math.round(fl.grain * 40)}:allf=t`
-  f += ',format=rgba'
-  if (r !== '0') f += `,rotate=a='(${r})*PI/180':c=none:ow='hypot(iw,ih)':oh='hypot(iw,ih)'`
-  f += `,scale=w='max(2,iw*${s})':h='max(2,ih*${s})':eval=frame[f${i}];`
-  f += `[b${i}][f${i}]overlay=x='${x}*W-w/2':y='${y}*H-h/2':eval=frame:shortest=1`
+  // 動画を枠にぴったりの大きさにして、色 → 回転 → 大きさ → 場所
+  f += `[s${i}]${lookChain(c, W, H)}[f${i}];`
+  f += `[b${i}][f${i}]overlay=${placeAt(c)}:eval=frame:shortest=1`
 
   // 見た目のエフェクト
   const e = c.effect || {}
@@ -177,6 +193,26 @@ function clipVideo(c, i, W, H, fps, bg, hide) {
   if (c.fadeOut > 0) f += `,fade=t=out:st=${num(Math.max(0, curve.clipLength(c) - c.fadeOut))}:d=${num(c.fadeOut)}`
 
   f += `,format=yuv420p,fps=${fps},settb=AVTB,trim=duration=${len}[v${i}];`
+  return f
+}
+
+// ===== メイン以外の段の動画 =====
+// すきとおった画面の上に動画をのせて、置いた時間までずらす（あとで上に重ねる）
+function overVideo(c, n, j, W, H, fps) {
+  const len = num(curve.clipLength(c))
+  const e = c.effect || {}
+  const k = (e.power === undefined ? 60 : e.power) / 100
+  const vig = e.type === 'vignette' ? `,vignette=angle=${num((Math.PI / 3) * k)}` : '' // この動画だけ、ふちを暗く
+  let f = `${sourceChain(c, n, fps)},${lookChain(c, W, H, vig)}[of${j}];`
+  f += `color=c=black@0:s=${W}x${H}:r=${fps}:d=${len},format=rgba[ob${j}];`
+  f += `[ob${j}][of${j}]overlay=${placeAt(c)}:eval=frame:shortest=1:format=rgb,format=rgba`
+  if (e.type === 'glitch') f += `,rgbashift=rh=${Math.round(W * 0.008 * k)}:bh=${-Math.round(W * 0.008 * k)}`
+  if (e.type === 'flash') f += `,fade=t=in:st=0:d=${num(0.1 + 0.5 * k)}:color=white`
+  // フェードは、すけて出てくる・すけて消える
+  if (c.fadeIn > 0) f += `,fade=t=in:st=0:d=${num(c.fadeIn)}:alpha=1`
+  if (c.fadeOut > 0) f += `,fade=t=out:st=${num(Math.max(0, curve.clipLength(c) - c.fadeOut))}:d=${num(c.fadeOut)}:alpha=1`
+
+  f += `,fps=${fps},trim=duration=${len},setpts=PTS-STARTPTS+${num(c.at)}/TB[o${j}];`
   return f
 }
 
@@ -198,15 +234,20 @@ function makeArgs(clips, sounds, options, savePath, encoder) {
   const { W, H } = look.canvasSize(options.ratio || '16:9', options.size || '1080')
   const fps = options.fps || 60
   const bg = options.bg || { type: 'black' }
-  const texts = options.texts || []
+  const layers = options.layers || []
   const audios = options.audios || []
   const args = ['-y', '-hide_banner']
 
-  // 入力：動画（-ss で切り始め、-t で長さ）→ テキスト → BGM・効果音
-  for (const c of clips) {
-    args.push('-ss', c.start.toFixed(3), '-t', (c.end - c.start).toFixed(3), '-i', c.path)
+  // 入力：メインの動画（-ss で切り始め、-t で長さ）→ ほかの段（テキスト・動画）→ BGM・効果音
+  const input = (c) => args.push('-ss', c.start.toFixed(3), '-t', (c.end - c.start).toFixed(3), '-i', c.path)
+  for (const c of clips) input(c)
+  const idx = [] // ほかの段のものが何番目の入力か
+  let count0 = clips.length
+  for (const L of layers) {
+    idx.push(count0++)
+    if (L.type === 'text') args.push('-f', 'concat', '-safe', '0', '-i', L.list)
+    else input(L.clip)
   }
-  for (const t of texts) args.push('-f', 'concat', '-safe', '0', '-i', t.list)
   for (const a of audios) args.push('-ss', a.from.toFixed(3), '-t', (a.to - a.from).toFixed(3), '-i', a.path)
 
   let filter = ''
@@ -215,10 +256,17 @@ function makeArgs(clips, sounds, options, savePath, encoder) {
     filter += clipAudio(c, i, sounds[i] && !options.muteVideo)
   })
 
+  // メインの段がからっぽなら、黒い画面と無音
+  const total = options.total || 0
+  if (!clips.length) {
+    filter += `color=c=black:s=${W}x${H}:r=${fps}:d=${num(total)},format=yuv420p,settb=AVTB[v0];`
+    filter += `anullsrc=r=48000:cl=stereo,atrim=0:${num(total)}[a0];`
+  }
+
   // クリップをつなぐ（トランジションがあれば重ねる、なければそのまま）
   let v = 'v0'
   let a = 'a0'
-  let time = curve.clipLength(clips[0]) // ここまでの長さ
+  let time = clips.length ? curve.clipLength(clips[0]) : total // ここまでの長さ
   for (let i = 1; i < clips.length; i++) {
     const c = clips[i]
     const d = c.td || 0
@@ -245,6 +293,14 @@ function makeArgs(clips, sounds, options, savePath, encoder) {
     time += curve.clipLength(c) - d
   }
 
+  // メインの段のほうが短いときは、うしろを黒と無音でのばす
+  if (total > time + 0.01) {
+    filter += `[${v}]tpad=stop_mode=add:stop_duration=${num(total - time)}[vpad];`
+    filter += `[${a}]apad=whole_dur=${num(total)}[apad];`
+    v = 'vpad'
+    a = 'apad'
+  }
+
   let now = v // 今の映像の名前（つなぐたびに m1, m2… と変わる）
   let count = 0
   const step = (text) => {
@@ -256,19 +312,33 @@ function makeArgs(clips, sounds, options, savePath, encoder) {
   // 動画全体のモーションブラー
   if (blurFrames(options.blur) > 1) step(`tmix=frames=${blurFrames(options.blur)}`)
 
-  // テキストを上にのせる（出る時間までずらして重ねる）
-  texts.forEach((t, j) => {
-    const n = clips.length + j
-    filter += `[${n}:v]format=rgba,setpts=PTS-STARTPTS+${num(t.start)}/TB[t${j}];`
-    step(`[t${j}]overlay=0:0:eof_action=pass`)
+  // ほかの段のものを、奥から順に上にのせる（出る時間までずらして重ねる）
+  let mix = `[${a}]`
+  let mixCount = 1
+  layers.forEach((L, j) => {
+    const n = idx[j]
+    if (L.type === 'text') {
+      filter += `[${n}:v]format=rgba,setpts=PTS-STARTPTS+${num(L.start)}/TB[t${j}];`
+      step(`[t${j}]overlay=0:0:eof_action=pass`)
+      return
+    }
+    filter += overVideo(L.clip, n, j, W, H, fps)
+    step(`[o${j}]overlay=0:0:eof_action=pass`)
+    // 動画の音も、置いた時間までずらしてまぜる
+    if (L.sound && L.hasSound) {
+      const delay = Math.round(L.clip.at * 1000)
+      filter += clipAudio(L.clip, n, true)
+      filter += `[a${n}]adelay=${delay}|${delay}[oa${j}];`
+      mix += `[oa${j}]`
+      mixCount++
+    }
   })
   filter += `[${now}]format=yuv420p[outv];`
 
   // BGM・効果音をまぜる
-  if (audios.length) {
-    let mix = `[${a}]`
+  if (audios.length || mixCount > 1) {
     audios.forEach((au, j) => {
-      const n = clips.length + texts.length + j
+      const n = count0 + j
       const len = au.to - au.from
       const delay = Math.round(au.start * 1000)
       let one = `[${n}:a]asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo,volume=${num(au.volume === undefined ? 1 : au.volume)}`
@@ -277,8 +347,9 @@ function makeArgs(clips, sounds, options, savePath, encoder) {
       one += `,adelay=${delay}|${delay}[bgm${j}];`
       filter += one
       mix += `[bgm${j}]`
+      mixCount++
     })
-    filter += `${mix}amix=inputs=${audios.length + 1}:duration=first:normalize=0[outa]`
+    filter += `${mix}amix=inputs=${mixCount}:duration=first:normalize=0[outa]`
   } else {
     filter += `[${a}]anull[outa]`
   }
@@ -326,8 +397,9 @@ function runFfmpeg(args, total, onProgress) {
 }
 
 async function run(clips, options, savePath, onProgress) {
-  if (!clips.length) return { ok: false, message: 'タイムラインが空っぽだよ' }
+  if (!clips.length && !(options.layers || []).length && !(options.audios || []).length) return { ok: false, message: 'タイムラインが空っぽだよ' }
   stopped = false
+  for (const L of options.layers || []) if (L.type === 'video') L.hasSound = await hasSound(L.clip.path)
 
   const total = options.total || clips.reduce((sum, c) => sum + curve.clipLength(c), 0)
   const sounds = []

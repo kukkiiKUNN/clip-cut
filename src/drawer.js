@@ -69,7 +69,7 @@ function constValue(c, kind) {
 }
 
 function pickedClip() {
-  return timeline.find((c) => c.id === picked) || null
+  return allClips().find((c) => c.id === picked) || null
 }
 
 // 値 ⇄ 0〜1（スライダーやグラフの高さ用）
@@ -160,8 +160,7 @@ function buildKind(kind) {
     const c = pickedClip()
     const pts = c[k.curveKey]
     let x = null
-    const i = timeline.indexOf(c)
-    const inside = now - startOf(i)
+    const inside = now - clipAt(c)
     if (inside > 0 && inside < lenOf(c)) x = timeToU(c, inside)
     if (x === null || pts.some((p) => Math.abs(p.x - x) < 0.03)) {
       let best = 0
@@ -261,8 +260,7 @@ function drawCurve(kind, c) {
   html += `<text x="248" y="144" class="lbl" text-anchor="end">${showValue(kind, k.min)}</text>`
 
   // 再生ヘッドの位置
-  const i = timeline.indexOf(c)
-  const inside = now - startOf(i)
+  const inside = now - clipAt(c)
   if (inside >= 0 && inside <= lenOf(c)) {
     const px = xToPx(timeToU(c, inside))
     html += `<line x1="${px}" x2="${px}" y1="8" y2="142" class="head"/>`
@@ -358,7 +356,11 @@ function drawKind(kind, c) {
 // 何も選んでないとき：詳細
 function drawDetail() {
   $('dName').textContent = project ? project.name : ''
+  $('dPath').textContent = project ? `ムービー/ClipCut/${project.name}` : ''
   $('dLength').textContent = fmt(totalTime())
+  $('dRatio').textContent = ratio
+  $('dSize').textContent = $('sizeSel').selectedOptions[0].textContent.replace(/（.*/, '')
+  $('dFps').textContent = Number($('fpsSel').value).toFixed(2) + 'fps'
   drawCanvasPane()
   if (!isFocused($('allBlur'))) $('allBlur').value = allBlur
   $('allBlurText').textContent = allBlur
@@ -405,6 +407,7 @@ function addText(style) {
   const item = newText(nextId++, start)
   if (style) Object.assign(item, style)
   texts.push(item)
+  placeOn(item, null) // あいてる段に置く（なければ新しい段を作る）
   pickedText = item.id
   focusText()
 }
@@ -510,8 +513,7 @@ function removeText() {
 
 // 選んでるクリップの中で、今何秒目か
 function insideOf(c) {
-  const i = timeline.indexOf(c)
-  return clamp(now - startOf(i), 0, lenOf(c))
+  return clamp(now - clipAt(c), 0, lenOf(c))
 }
 
 function keyHere(c) {
@@ -646,7 +648,7 @@ function setupTfPane() {
     const t = insideOf(c)
     const keys = c.keys || []
     const key = dir > 0 ? keys.find((k) => k.t > t + 0.02) : [...keys].reverse().find((k) => k.t < t - 0.02)
-    if (key) seek(startOf(timeline.indexOf(c)) + key.t)
+    if (key) seek(clipAt(c) + key.t)
   }
   $('keyPrev').onclick = () => jump(-1)
   $('keyNext').onclick = () => jump(1)
@@ -880,7 +882,7 @@ function drawAudioPane() {
   const a = pickedAudioItem()
   if (!a) {
     editingAudio = null
-    box.innerHTML = '<p class="dim small">タイムラインの緑の段（音の段）をクリックすると、音量やフェードを変えられるよ。</p>'
+    box.innerHTML = '<p class="dim small">タイムラインの緑の音をクリックすると、音量やフェードを変えられるよ。</p>'
     return
   }
   if (a.id !== editingAudio) {
@@ -939,7 +941,7 @@ function setupPanel() {
   })
 
   // プレーヤーの下の比率
-  $('ratioSel').innerHTML = Object.entries(RATIOS).map(([k, r]) => `<option value="${k}">比率 ${k}</option>`).join('')
+  $('ratioSel').innerHTML = Object.entries(RATIOS).map(([k, r]) => `<option value="${k}">${k}</option>`).join('')
   $('ratioSel').onchange = () => {
     save()
     ratio = $('ratioSel').value

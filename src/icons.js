@@ -28,6 +28,11 @@ const ICONS = {
   sound: '<path d="M4 10v4h4l5 4V6l-5 4z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/>',
   mute: '<path d="M4 10v4h4l5 4V6l-5 4z"/><path d="m16 10 5 5M21 10l-5 5"/>',
   video: '<rect x="3" y="5" width="18" height="14" rx="2"/><path class="fill" d="M10 9.5v5l4-2.5z"/>',
+  layers: '<path d="M12 4 3 8.5l9 4.5 9-4.5z"/><path d="m3 12.5 9 4.5 9-4.5M3 16.5 12 21l9-4.5"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+  share: '<path d="M12 15V3.5M7.5 8 12 3.5 16.5 8"/><path d="M5 12v7.5h14V12"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   text: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8h8M12 8v9"/>',
   music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
 

@@ -33,16 +33,15 @@
   <header id="top">
     <div class="logo home-only">Clip<span>Cut</span></div>
     <button id="backBtn" class="small editor-only" title="プロジェクト一覧に戻る" data-icon="prev">一覧</button>
-    <div class="grow"></div>
-    <button id="nameBtn" class="editor-only" title="クリックで名前を変える"></button>
     <span id="saveText" class="dim editor-only"></span>
+    <button id="nameBtn" class="editor-only" title="クリックで名前を変える"></button>
     <div class="grow"></div>
     <button id="version" title="バージョン情報・アップデート"></button>
     <div id="updateBar" class="update hidden">
       <span id="updateText"></span>
       <button id="updateBtn" class="small">アップデート</button>
     </div>
-    <button id="exportBtn" class="main-btn editor-only">書き出し</button>
+    <button id="exportBtn" class="main-btn editor-only" data-icon="share">エクスポート</button>
   </header>
 
   <!-- 最初の画面：プロジェクト一覧 -->
@@ -85,21 +84,20 @@
           <div class="lib-main">
             <!-- メディア -->
             <section class="pane" data-pane="media">
-              <div class="pane-head">
-                <button id="openBtn" class="import-btn" data-icon="plus">インポート</button>
-              </div>
-              <div class="sub">すべて</div>
+              <button id="openBtn" class="import-box big">
+                <b><i data-icon="plus"></i>インポート</b>
+                <span>ここに動画、オーディオのファイルをドラッグ&amp;ドロップ</span>
+              </button>
               <div id="libList"></div>
-              <div id="libEmpty" class="empty">
-                <div class="big" data-icon="gamepad"></div>
-                動画をここにドラッグ<br>または「インポート」
-              </div>
             </section>
 
             <!-- オーディオ -->
             <section class="pane" data-pane="audio">
-              <div class="pane-head"><button id="openAudioBtn" class="import-btn" data-icon="plus">インポート</button></div>
-              <p class="dim small">BGMや効果音（mp3・m4a・wav など）。右のボタンで再生位置に入れるよ。</p>
+              <button id="openAudioBtn" class="import-box">
+                <b><i data-icon="plus"></i>インポート</b>
+                <span>BGMや効果音（mp3・m4a・wav など）</span>
+              </button>
+              <p class="dim small">右のボタンで再生位置に入れるよ。タイムラインに直接ドラッグしてもOK。</p>
               <div id="audioList" class="audio-list"></div>
             </section>
 
@@ -151,9 +149,12 @@
         </div>
       </section>
 
+      <!-- パネルのさかいめ（ドラッグで大きさを変える） -->
+      <div class="split v" data-split="left" title="ドラッグで大きさを変える"></div>
+
       <!-- 真ん中：プレーヤー -->
       <section id="stage" class="panel">
-        <div class="panel-head"><b>プレーヤー</b></div>
+        <div class="panel-head"><b>プレーヤー</b><span class="dim">-タイムライン</span></div>
         <div id="stageNote" class="empty hidden">
           プレビューは別ウィンドウに出てるよ<br>
           <button id="backPreview" class="small">ここに戻す</button>
@@ -185,13 +186,16 @@
           <div id="busy" class="hidden"><i class="spin"></i><span>モーションブラー適用中</span></div>
         </div>
         <div id="playbar">
-          <div id="timeText"><b>0:00.00</b> / 0:00.00</div>
+          <div id="timeText"><b>00:00:00:00</b> / 00:00:00:00</div>
           <button id="playBtn" class="play" title="再生 / 停止（スペース）"></button>
           <div class="playbar-right">
-            <select id="ratioSel" title="比率"></select>
+            <label class="ratio-pick" title="比率">比率<select id="ratioSel"></select></label>
+            <button id="fullBtn" class="icon-btn" title="プレビューを別ウィンドウで大きく見る" data-icon="full"></button>
           </div>
         </div>
       </section>
+
+      <div class="split v" data-split="right" title="ドラッグで大きさを変える"></div>
 
       <!-- 右：インスペクター（選んだものの設定） -->
       <aside id="inspector" class="panel">
@@ -252,9 +256,14 @@
           <!-- 何も選んでないとき：詳細 -->
           <section class="ipane" data-ipane="detail">
             <div class="detail">
-              <div><span>名前</span><b id="dName"></b></div>
-              <div><span>保存場所</span><b>ムービー/ClipCut</b></div>
-              <div><span>長さ</span><b id="dLength"></b></div>
+              <div><span>名前:</span><b id="dName"></b></div>
+              <div><span>パス:</span><b id="dPath"></b></div>
+              <div><span>インポート済みのメディア:</span><b>元の場所に留まる</b></div>
+              <div><span>長さ:</span><b id="dLength"></b></div>
+              <hr>
+              <div><span>縦横比:</span><b id="dRatio"></b></div>
+              <div><span>解像度:</span><b id="dSize"></b></div>
+              <div><span>フレームレート:</span><b id="dFps"></b></div>
             </div>
             <div class="sub">比率</div>
             <div id="ratioList" class="ratio-grid"></div>
@@ -269,6 +278,8 @@
         </div>
       </aside>
     </main>
+
+    <div class="split h" data-split="timeline" title="ドラッグで大きさを変える"></div>
 
     <!-- 下：タイムライン -->
     <section id="timeline">
@@ -291,9 +302,10 @@
         <div id="scroll">
           <div id="inner">
             <div id="ruler"></div>
-            <div id="ttrack"></div>
-            <div id="track"></div>
-            <div id="atrack"></div>
+            <!-- 段（トラック）。上から順に並ぶ。どの段にも何でも置ける（メインの段は動画だけ） -->
+            <div id="lanes"></div>
+            <div id="ghost" class="hidden"></div>
+            <div id="laneLine" class="hidden"></div>
             <div id="dropLine" class="hidden"></div>
             <div id="playhead"></div>
           </div>
@@ -371,6 +383,8 @@
   <script src="look.js"></script>
   <script src="text.js"></script>
   <script src="drawer.js"></script>
+  <script src="lanes.js"></script>
+  <script src="layout.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

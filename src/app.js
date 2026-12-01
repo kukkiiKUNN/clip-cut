@@ -1,8 +1,8 @@
 // ===== 画面の動き =====
 
 // プレビューのプレイヤーは2つ（トランジションのとき、前のクリップと次のクリップを同時に見せる）
-const A = { layer: $('layerA'), video: $('player'), media: { url: '', offset: 0 }, clip: null, on: false }
-const B = { layer: $('layerB'), video: $('player2'), media: { url: '', offset: 0 }, clip: null, on: false }
+const A = { layer: $('layerA'), video: $('player'), media: { url: '', offset: 0 }, clip: null, on: false, cid: 'colorA', gid: 'glitchA' }
+const B = { layer: $('layerB'), video: $('player2'), media: { url: '', offset: 0 }, clip: null, on: false, cid: 'colorB', gid: 'glitchB' }
 let main = A // 今のクリップ
 let back = B // 前のクリップ（トランジション中だけ）
 let player = main.video
@@ -36,8 +36,8 @@ let bg = { type: 'black', color: '#000000' } // 背景
 let highlights = []  // ハイライト { t, level }
 let snapOn = true    // スナップ（ピタッとくっつく）
 // 段ごとの「かくす・ミュート・ロック」
-const TRACKS0 = { text: { hide: false, lock: false }, video: { hide: false, mute: false, lock: false }, audio: { mute: false, lock: false } }
-let tracks = JSON.parse(JSON.stringify(TRACKS0))
+let dragItem = null  // ライブラリからドラッグ中の素材
+let clock = 0        // 映像のないところを再生するときの時計
 
 const FRAME = 1 / 60 // 1コマ
 
@@ -76,9 +76,26 @@ function startOf(i) {
   return sum
 }
 
-function totalTime() {
+// メインの段が終わる時間
+function mainEnd() {
   const n = timeline.length
   return n ? startOf(n - 1) + lenOf(timeline[n - 1]) : 0
+}
+
+// 全体の長さ（いちばん最後に終わるものまで）
+function totalTime() {
+  return Math.max(mainEnd(), ...freeItems().map(itemEnd))
+}
+
+// クリップがタイムラインの何秒目から始まるか（メインの段でも、ほかの段でも）
+function clipAt(c) {
+  const i = timeline.indexOf(c)
+  return i >= 0 ? startOf(i) : c.at
+}
+
+// メインの段のクリップと、ほかの段の動画ぜんぶ
+function allClips() {
+  return [...timeline, ...overlays]
 }
 
 // タイムラインのt秒目は、何番目のクリップの何秒目？（重なってるときは後ろのクリップ）
@@ -127,8 +144,8 @@ async function openFiles() {
   addFiles(paths)
 }
 
-// ファイルを素材に追加（toTimeline なら、タイムラインの at 番目にも入れる）
-async function addFiles(paths, toTimeline = false, at = null) {
+// ファイルを素材に追加（toTimeline なら、タイムラインにも入れる。drop = タイムラインに落とした場所）
+async function addFiles(paths, toTimeline = false, drop = null) {
   for (const p of paths) {
     let item = library.find((x) => x.path === p)
     if (!item) {
@@ -143,14 +160,11 @@ async function addFiles(paths, toTimeline = false, at = null) {
       item.audio = !info.width // 映像がない = 音だけのファイル
       library.push(item)
     }
-    if (item.audio) {
-      if (toTimeline) addAudio(item)
-      continue
-    }
-    if (toTimeline) {
-      addToTimeline(item, at)
-      if (at !== null) at++
-    }
+    if (!toTimeline) continue
+    putItem(item, drop)
+    // 何個も落としたときは、うしろに並べる
+    if (drop && drop.at !== null) drop.at++
+    if (drop) drop.t += item.length
   }
   drawLibrary()
   saveSoon()
@@ -173,15 +187,27 @@ function drawLibrary() {
     card.querySelector('.name').textContent = item.name
     card.querySelector('.add').onclick = () => addToTimeline(item)
     card.ondblclick = () => addToTimeline(item)
-    card.ondragstart = (e) => e.dataTransfer.setData('clipcut/item', String(item.id))
+    card.ondragstart = (e) => {
+      dragItem = item
+      e.dataTransfer.setData('clipcut/item', String(item.id))
+    }
+    card.ondragend = () => (dragItem = null)
     list.appendChild(card)
   }
-  $('libEmpty').classList.toggle('hidden', library.some((x) => !x.audio))
+  $('openBtn').classList.toggle('big', !library.some((x) => !x.audio)) // 素材がないときは大きく
   drawAudioList()
 }
 
-// 音を再生位置に入れる
-function addAudio(item) {
+// 素材をタイムラインに置く（落とした場所によって、メインの段か、ほかの段か）
+function putItem(item, drop) {
+  const onMain = !drop || (drop.target.lane && drop.target.lane.main)
+  if (item.audio) return addAudio(item, drop ? drop.t : now, onMain ? null : drop.target)
+  if (onMain || !timeline.length) return addToTimeline(item, drop ? drop.at : null)
+  addOverlay(item, drop.t, drop.target)
+}
+
+// 音を置く（t = 何秒目、target = どの段）
+function addAudio(item, t = now, target = null) {
   save()
   const a = {
     id: nextId++,
@@ -190,14 +216,36 @@ function addAudio(item) {
     length: item.length,
     from: 0,
     to: item.length,
-    start: snap(now, null),
+    start: snap(t, null),
     volume: 1,
     fadeIn: 0,
     fadeOut: 0
   }
   audios.push(a)
+  placeOn(a, target)
   pickedAudio = a.id
   focusAudio()
+  changed()
+}
+
+// メイン以外の段に動画を置く
+function addOverlay(item, t, target) {
+  save()
+  const c = {
+    id: nextId++,
+    path: item.path,
+    name: item.name,
+    url: item.url,
+    length: item.length,
+    ratio: item.width && item.height ? item.width / item.height : 16 / 9,
+    start: 0,
+    end: item.length,
+    at: Math.max(0, snap(t, null))
+  }
+  overlays.push(c)
+  placeOn(c, target)
+  picked = c.id
+  focusClip()
   changed()
 }
 
@@ -227,7 +275,7 @@ function addToTimeline(item, at = null) {
 
 // 今の状態をまるごと文字にする（クリップとテキスト）
 function snapshot() {
-  return JSON.stringify({ timeline, texts, audios, ratio, bg })
+  return JSON.stringify({ timeline, texts, audios, overlays, lanes, ratio, bg })
 }
 
 function restore(text) {
@@ -235,6 +283,8 @@ function restore(text) {
   timeline = data.timeline
   texts = data.texts
   audios = data.audios
+  overlays = data.overlays || []
+  lanes = data.lanes || lanes
   ratio = data.ratio
   bg = data.bg
   applyRatio()
@@ -282,6 +332,7 @@ function fixJoins() {
 
 function changed() {
   fixJoins()
+  cleanLanes()
   drawTimeline()
   drawPanel()
   drawBusy()
@@ -291,8 +342,11 @@ function changed() {
 
 // ===== 編集 =====
 
-// 再生位置で2つに分ける
+// 再生位置で2つに分ける（選んでるものがほかの段なら、それを分ける）
 function split() {
+  if (pickedTextItem()) return splitText(pickedTextItem())
+  if (pickedAudioItem()) return splitAudio(pickedAudioItem())
+  if (overlays.includes(pickedClip())) return splitOverlay(pickedClip())
   if (!timeline.length) return
   const spot = spotAt(now)
   const c = timeline[spot.index]
@@ -309,7 +363,62 @@ function split() {
   for (const key of ['speedCurve', 'volumeCurve']) {
     if (c[key]) [a[key], b[key]] = splitPoints(c[key], u)
   }
+  splitKeys(c, spot.inside, a, b)
   timeline.splice(spot.index, 1, a, b)
+  picked = b.id
+  changed()
+}
+
+// キーフレームも前と後ろに分ける
+function splitKeys(c, inside, a, b) {
+  if (!c.keys) return
+  a.keys = c.keys.filter((k) => k.t <= inside).map((k) => ({ ...k }))
+  b.keys = c.keys.filter((k) => k.t >= inside).map((k) => ({ ...k, t: k.t - inside }))
+}
+
+function tooEdge(inside, len) {
+  if (inside > 0.05 && inside < len - 0.05) return false
+  toast('端っこすぎて分割できないよ。再生位置を真ん中のほうに動かしてね')
+  return true
+}
+
+function splitText(t) {
+  const inside = now - t.start
+  if (tooEdge(inside, t.length)) return
+  save()
+  const b = { ...t, id: nextId++, start: now, length: t.length - inside }
+  t.length = inside
+  texts.push(b)
+  pickedText = b.id
+  changed()
+}
+
+function splitAudio(a) {
+  const inside = now - a.start
+  if (tooEdge(inside, a.to - a.from)) return
+  save()
+  const b = { ...a, id: nextId++, start: now, from: a.from + inside, fadeIn: 0 }
+  a.to = a.from + inside
+  a.fadeOut = 0
+  audios.push(b)
+  pickedAudio = b.id
+  changed()
+}
+
+function splitOverlay(c) {
+  const inside = now - c.at
+  if (tooEdge(inside, lenOf(c))) return
+  save()
+  const u = timeToU(c, inside)
+  const cut = sourceTime(c, inside)
+  const a = { ...c, end: cut }
+  const b = { ...c, id: nextId++, start: cut, at: now }
+  for (const key of ['speedCurve', 'volumeCurve']) {
+    if (c[key]) [a[key], b[key]] = splitPoints(c[key], u)
+  }
+  splitKeys(c, inside, a, b)
+  Object.assign(c, a)
+  overlays.push(b)
   picked = b.id
   changed()
 }
@@ -319,6 +428,14 @@ function remove() {
   if (pickedJoin !== null) return removeJoin()
   if (pickedText !== null) return removeText()
   if (pickedAudio !== null) return removeAudio()
+  const o = overlays.find((c) => c.id === picked)
+  if (o) {
+    save()
+    overlays = overlays.filter((c) => c !== o)
+    picked = null
+    changed()
+    return
+  }
   const i = timeline.findIndex((c) => c.id === picked)
   if (i < 0) {
     toast('消したいクリップをクリックで選んでね')
@@ -361,7 +478,7 @@ function wantProxy(key, c) {
 
 function makeProxies() {
   // もう使ってない注文はすてる
-  const used = new Set(timeline.filter((c) => c.blur || allBlur).map(blurKey))
+  const used = new Set(allClips().filter((c) => c.blur || allBlur).map(blurKey))
   for (const key of Object.keys(waiting)) {
     if (!used.has(key)) {
       delete waiting[key]
@@ -381,7 +498,7 @@ function makeProxies() {
 
 // 左下のくるくる
 function drawBusy() {
-  const used = new Set(timeline.filter((c) => c.blur || allBlur).map(blurKey))
+  const used = new Set(allClips().filter((c) => c.blur || allBlur).map(blurKey))
   const working = [...used].some((key) => waiting[key] || proxies[key] === 'making')
   $('busy').classList.toggle('hidden', !working)
 }
@@ -417,6 +534,8 @@ async function putClip(P, c, inside) {
 
 // 今の再生位置の映像を出す
 async function showFrame() {
+  $('noClip').classList.toggle('hidden', timeline.length + freeItems().length > 0)
+  syncOverlays()
   if (!timeline.length) {
     for (const P of [A, B]) {
       P.video.pause()
@@ -427,11 +546,19 @@ async function showFrame() {
       P.on = false
     }
     current = -1
-    $('noClip').classList.remove('hidden')
     drawLayers()
     return
   }
-  $('noClip').classList.add('hidden')
+  // メインの段が終わったあと（ほかの段だけが続いてるところ）
+  if (now > mainEnd() + 0.001) {
+    for (const P of [A, B]) {
+      P.video.pause()
+      P.on = false
+    }
+    drawLayers()
+    drawOverlay()
+    return
+  }
   const spot = spotAt(now)
   current = spot.index
   main.on = true
@@ -448,12 +575,13 @@ async function showFrame() {
     back.video.pause()
   }
   drawLayers()
+  drawOverlay()
 }
 
 // 速さと音量（u = クリップのどのへんか 0〜1）
 function setSound(P, c, u) {
   P.video.playbackRate = clamp(speedAt(c, u), 0.0625, 16)
-  P.video.volume = tracks.video.mute ? 0 : clamp(volumeAt(c, u), 0, 1)
+  P.video.volume = mainLane().mute ? 0 : clamp(volumeAt(c, u), 0, 1)
 }
 
 // プレイヤーが、クリップのどのへんを再生してるか（0〜1）
@@ -467,20 +595,23 @@ async function seek(t) {
   drawPlayhead()
   await showFrame()
   if (playing) {
-    main.video.play()
+    if (main.on) main.video.play()
     if (back.on) back.video.play()
+    clock = 0
   }
   syncAudios()
 }
 
 async function play() {
-  if (!timeline.length) return
+  if (totalTime() <= 0) return
   if (now >= totalTime() - 0.02) now = 0
   playing = true
+  clock = 0
   $('playBtn').innerHTML = icon('pause')
   await showFrame()
-  main.video.play()
+  if (main.on) main.video.play()
   if (back.on) back.video.play()
+  syncOverlays()
   syncAudios()
   requestAnimationFrame(tick)
 }
@@ -489,16 +620,40 @@ function pause() {
   playing = false
   A.video.pause()
   B.video.pause()
+  for (const P of Object.values(ovPlayers)) P.video.pause()
   for (const el of Object.values(audioEls)) el.pause()
   $('playBtn').innerHTML = icon('play')
 }
 
 // 再生中ずっと動く
-async function tick() {
+async function tick(ts) {
   if (!playing) return
   const c = timeline[current]
-  if (!c || !main.clip) return pause()
+  if (main.on && c && main.clip) await tickMain(c, ts)
+  else {
+    // メインの動画がないところは、時計で進める
+    if (!clock) clock = ts
+    now = Math.min(totalTime(), now + (ts - clock) / 1000)
+    clock = ts
+    if (now >= totalTime()) {
+      pause()
+      syncOverlays()
+      drawPlayhead()
+      drawLayers()
+      return
+    }
+  }
+  if (!playing) return
+  syncOverlays()
+  drawLayers()
+  drawPlayhead()
+  followPlayhead()
+  syncAudios()
+  requestAnimationFrame(tick)
+}
 
+// メインの段の動画を再生してるとき：動画の位置から今の時間を決める
+async function tickMain(c, ts) {
   const u = uOf(main)
   now = startOf(current) + uToTime(c, u)
   setSound(main, c, u)
@@ -522,18 +677,20 @@ async function tick() {
     await putClip(main, timeline[current], now - startOf(current))
     if (playing) main.video.play()
   } else if (current === timeline.length - 1 && (u >= 0.999 || main.video.ended)) {
-    now = totalTime()
-    pause()
-    drawPlayhead()
-    drawLayers()
-    return
+    now = mainEnd()
+    if (totalTime() > now + 0.01) {
+      // メインは終わり。ほかの段がまだ続くので、ここからは時計で進める
+      for (const P of [A, B]) {
+        P.on = false
+        P.video.pause()
+      }
+      clock = ts
+    } else {
+      pause()
+      drawPlayhead()
+      drawLayers()
+    }
   }
-
-  drawLayers()
-  drawPlayhead()
-  followPlayhead()
-  syncAudios()
-  requestAnimationFrame(tick)
 }
 
 // ===== プレビューの見た目（変形・エフェクト・背景・トランジション）=====
@@ -553,7 +710,7 @@ function drawLayers() {
     L.style.clipPath = ''
     L.style.filter = ''
     L.style.display = P.on && P.clip ? '' : 'none'
-    P.video.style.visibility = tracks.video.hide ? 'hidden' : ''
+    P.video.style.visibility = mainLane().hide ? 'hidden' : ''
     if (!P.on || !P.clip) continue
     const inside = P === main ? now - startOf(current) : now - startOf(current - 1)
     styleLayer(P, inside, FW, FH)
@@ -592,6 +749,9 @@ function drawLayers() {
       K.filter = M.filter = 'url(#whip)'
     }
   }
+
+  // ほかの段の動画
+  drawOverPlayers(FW, FH)
 }
 
 // 1つのプレイヤーの、動画の位置・大きさ・回転・エフェクト・背景
@@ -609,6 +769,17 @@ function styleLayer(P, inside, FW, FH) {
   v.style.left = (tf.x + mv.dx) * FW - w / 2 + 'px'
   v.style.top = (tf.y + mv.dy) * FH - h / 2 + 'px'
   v.style.transform = `rotate(${tf.r}deg)`
+  // ほかの段の動画は、エフェクト（ふち暗く・フラッシュ・ざらざら）を動画の上だけにかける
+  if (P.over) {
+    for (const el of P.layer.querySelectorAll('.fx-flash, .fx-vig, .fx-grain')) {
+      el.style.inset = 'auto'
+      el.style.left = v.style.left
+      el.style.top = v.style.top
+      el.style.width = v.style.width
+      el.style.height = v.style.height
+      el.style.transform = v.style.transform
+    }
+  }
 
   const e = c.effect || {}
   const k = (e.power === undefined ? 60 : e.power) / 100
@@ -617,7 +788,7 @@ function styleLayer(P, inside, FW, FH) {
   // フィルター（色）：書き出しと同じ数字を、SVG のフィルターに入れる
   const fl = filterLook(c)
   if (fl.on) {
-    const cid = P === A ? 'colorA' : 'colorB'
+    const cid = P.cid
     const m = fl.m
     $(cid).querySelector('feColorMatrix').setAttribute('values', `${m[0]} ${m[1]} ${m[2]} 0 0 ${m[3]} ${m[4]} ${m[5]} 0 0 ${m[6]} ${m[7]} ${m[8]} 0 0 0 0 0 1 0`)
     $(cid).querySelectorAll('feComponentTransfer > *').forEach((fn) => {
@@ -627,7 +798,7 @@ function styleLayer(P, inside, FW, FH) {
     filters.push(`url(#${cid})`)
   }
 
-  const id = P === A ? 'glitchA' : 'glitchB'
+  const id = P.gid
   if (e.type === 'glitch') {
     const offsets = $(id).querySelectorAll('feOffset')
     offsets[0].setAttribute('dx', FW * 0.008 * k)
@@ -649,11 +820,13 @@ function styleLayer(P, inside, FW, FH) {
   let dark = 0
   if (c.fadeIn > 0 && inside < c.fadeIn) dark = 1 - inside / c.fadeIn
   if (c.fadeOut > 0 && inside > len - c.fadeOut) dark = Math.max(dark, 1 - (len - inside) / c.fadeOut)
-  P.layer.querySelector('.fx-fade').style.opacity = clamp(dark, 0, 1)
+  // メイン：黒になる／ほかの段：すけて消える（書き出しと同じ）
+  if (P.over) P.layer.style.opacity = 1 - clamp(dark, 0, 1)
+  else P.layer.querySelector('.fx-fade').style.opacity = clamp(dark, 0, 1)
   P.layer.querySelector('.fx-flash').style.opacity = e.type === 'flash' ? Math.max(0, 1 - inside / (0.1 + 0.5 * k)) : 0
   P.layer.querySelector('.fx-vig').style.opacity = e.type === 'vignette' ? k : 0
 
-  drawBg(P, FW, FH)
+  if (!P.over) drawBg(P, FW, FH)
 }
 
 // ざらざら用の模様（1回だけ作る）
@@ -709,7 +882,8 @@ function syncAudios() {
     }
     const local = now - a.start
     const len = a.to - a.from
-    if (playing && !tracks.audio.mute && local >= 0 && local < len) {
+    const lane = laneOf(a.lane)
+    if (playing && lane && !lane.mute && local >= 0 && local < len) {
       const want = a.from + local
       if (Math.abs(el.currentTime - want) > 0.25) el.currentTime = want
       let vol = a.volume === undefined ? 1 : a.volume
@@ -743,8 +917,37 @@ function drawTimeline() {
   $('inner').style.width = width + 'px'
   drawRuler(width)
 
-  const track = $('track')
-  track.innerHTML = ''
+  // 段を上から順に作る
+  const box = $('lanes')
+  box.innerHTML = ''
+  for (const l of lanes) {
+    const row = document.createElement('div')
+    row.className = 'lane' + (l.main ? ' main' : '') + (l.lock ? ' locked' : '') + (l.hide ? ' hid' : '')
+    if (l.main) {
+      row.id = 'track'
+      drawMainClips(row)
+    } else {
+      for (const it of freeItems()) if (it.lane === l.id) row.appendChild(itemEl(it))
+    }
+    box.appendChild(row)
+  }
+
+  drawHighlights()
+  drawHeads()
+
+  $('splitBtn').disabled = !timeline.length && !freeItems().length
+  $('deleteBtn').disabled = picked === null && pickedText === null && pickedAudio === null && pickedJoin === null
+  $('undoBtn').disabled = !past.length
+  $('redoBtn').disabled = !future.length
+  drawPlayhead()
+}
+
+// メインの段（動画をすきまなく並べる）
+function drawMainClips(track) {
+  if (!timeline.length) {
+    track.innerHTML = `<div class="tl-empty">${icon('video', 16)}ここに素材をドラッグし、作成を始めてください</div>`
+    return
+  }
   timeline.forEach((c, i) => {
     const w = lenOf(c) * zoom
     const x = startOf(i) * zoom
@@ -792,69 +995,59 @@ function drawTimeline() {
       track.appendChild(m)
     }
   })
-
-  drawTextTrack()
-  drawAudioTrack()
-  drawHighlights()
-  $('ttrack').classList.toggle('locked', tracks.text.lock)
-  $('track').classList.toggle('locked', tracks.video.lock)
-  $('atrack').classList.toggle('locked', tracks.audio.lock)
-  drawHeads()
-
-  $('splitBtn').disabled = !timeline.length
-  $('deleteBtn').disabled = picked === null && pickedText === null && pickedAudio === null && pickedJoin === null
-  $('undoBtn').disabled = !past.length
-  $('redoBtn').disabled = !future.length
-  drawPlayhead()
 }
 
-// テキストの段（重なったら段をふやす）
-function drawTextTrack() {
-  const box = $('ttrack')
-  box.innerHTML = ''
-  const ends = [] // 段ごとに、最後のテキストが終わる時間
-  const sorted = [...texts].sort((a, b) => a.start - b.start)
-  for (const t of sorted) {
-    let lane = ends.findIndex((end) => end <= t.start + 0.001)
-    if (lane < 0) lane = ends.length
-    ends[lane] = t.start + t.length
-    const el = document.createElement('div')
-    el.className = 'tclip' + (t.id === pickedText ? ' picked' : '')
-    el.style.left = t.start * zoom + 'px'
-    el.style.width = Math.max(t.length * zoom, 8) + 'px'
-    el.style.top = lane * 28 + 'px'
-    el.dataset.id = t.id
-    el.innerHTML = '<div class="hand left" data-side="left"></div><div class="hand right" data-side="right"></div>'
-    el.insertAdjacentHTML('beforeend', icon('text', 13))
-    el.append(t.text.split('\n')[0] || ' ')
-    box.appendChild(el)
+// ほかの段にのっているもの（テキスト・音・動画）
+function itemEl(it) {
+  const k = kindOf(it)
+  const on = (k === 'text' && it.id === pickedText) || (k === 'audio' && it.id === pickedAudio) || (k === 'video' && it.id === picked)
+  const w = Math.max(itemLen(it) * zoom, 8)
+  const el = document.createElement('div')
+  el.className = `item k-${k}` + (on ? ' picked' : '')
+  el.style.left = itemStart(it) * zoom + 'px'
+  el.style.width = w + 'px'
+  el.dataset.id = it.id
+  if (k === 'video') {
+    el.style.setProperty('--hue', colorOf(it.path))
+    el.innerHTML = '<div class="strip"></div>'
+    drawStrip(el.querySelector('.strip'), it, w)
   }
-  box.style.height = Math.max(1, ends.length) * 28 + 'px'
+  el.insertAdjacentHTML('beforeend', '<div class="hand left" data-side="left"></div><div class="hand right" data-side="right"></div>')
+  const name = document.createElement('div')
+  name.className = 'name'
+  name.innerHTML = icon({ text: 'text', audio: 'music', video: 'video' }[k], 13)
+  name.append(k === 'text' ? it.text.split('\n')[0] || ' ' : it.name)
+  el.appendChild(name)
+  return el
 }
 
-// 段の左はし（ロック・表示・ミュート）
+// 段の左はし（ロック・表示・音）
 function drawHeads() {
   const box = $('heads')
   const scroll = $('scroll')
-  const rows = [
-    ['text', 'ttrack', 'text', ['lock', 'hide']],
-    ['video', 'track', 'video', ['lock', 'hide', 'mute']],
-    ['audio', 'atrack', 'music', ['lock', 'mute']]
-  ]
+  const rows = [...$('lanes').children]
   const icons = { lock: ['unlock', 'lock'], hide: ['eye', 'eyeOff'], mute: ['sound', 'mute'] }
   const name = { lock: 'ロック', hide: '表示', mute: '音' }
   box.innerHTML = ''
-  for (const [key, id, mark, btns] of rows) {
-    const row = $(id)
+  lanes.forEach((l, i) => {
+    const row = rows[i]
+    if (!row) return
+    // この段に何がのってる？（それによって出すボタンを変える）
+    const kinds = l.main ? ['video'] : [...new Set(freeItems().filter((it) => it.lane === l.id).map(kindOf))]
+    const mark = l.main ? 'video' : kinds.length === 1 ? { text: 'text', audio: 'music', video: 'video' }[kinds[0]] : 'layers'
+    const btns = ['lock']
+    if (kinds.some((k) => k !== 'audio')) btns.push('hide')
+    if (kinds.some((k) => k !== 'text')) btns.push('mute')
     const head = document.createElement('div')
-    head.className = 'head'
+    head.className = 'head' + (l.main ? ' main' : '')
     head.style.top = row.offsetTop - scroll.scrollTop + 'px'
     head.style.height = row.offsetHeight + 'px'
-    head.innerHTML = `<i>${icon(mark, 14)}</i>` + btns.map((b) => `<button data-b="${b}" class="${tracks[key][b] ? 'off' : ''}" title="${name[b]}">${icon(icons[b][tracks[key][b] ? 1 : 0], 16)}</button>`).join('')
+    head.innerHTML = `<i title="${l.main ? 'メインの段' : ''}">${icon(mark, 14)}</i>` + btns.map((b) => `<button data-b="${b}" class="${l[b] ? 'off' : ''}" title="${name[b]}">${icon(icons[b][l[b] ? 1 : 0], 16)}</button>`).join('')
     head.querySelectorAll('button').forEach((b) => {
       b.onclick = () => {
-        tracks[key][b.dataset.b] = !tracks[key][b.dataset.b]
+        l[b.dataset.b] = !l[b.dataset.b]
         drawTimeline()
+        syncOverlays()
         drawLayers()
         drawOverlay()
         syncAudios()
@@ -863,30 +1056,7 @@ function drawHeads() {
       }
     })
     box.appendChild(head)
-  }
-}
-
-// BGM・効果音の段
-function drawAudioTrack() {
-  const box = $('atrack')
-  box.innerHTML = ''
-  const ends = []
-  for (const a of [...audios].sort((x, y) => x.start - y.start)) {
-    let lane = ends.findIndex((end) => end <= a.start + 0.001)
-    if (lane < 0) lane = ends.length
-    ends[lane] = a.start + (a.to - a.from)
-    const el = document.createElement('div')
-    el.className = 'aclip' + (a.id === pickedAudio ? ' picked' : '')
-    el.style.left = a.start * zoom + 'px'
-    el.style.width = Math.max((a.to - a.from) * zoom, 8) + 'px'
-    el.style.top = lane * 32 + 'px'
-    el.dataset.id = a.id
-    el.innerHTML = '<div class="hand left" data-side="left"></div><div class="hand right" data-side="right"></div>'
-    el.insertAdjacentHTML('beforeend', icon('music', 13))
-    el.append(a.name)
-    box.appendChild(el)
-  }
-  box.style.height = Math.max(1, ends.length) * 32 + 'px'
+  })
 }
 
 // ハイライトの ★（目盛りの上）
@@ -958,7 +1128,8 @@ function drawRuler(width) {
 
 function drawPlayhead() {
   $('playhead').style.left = now * zoom + 'px'
-  $('timeText').innerHTML = `<b>${fmt(now)}</b> / ${fmt(totalTime())}`
+  const fps = Number($('fpsSel').value) || 30
+  $('timeText').innerHTML = `<b>${tc(now, fps)}</b> / ${tc(totalTime(), fps)}`
   drawPanelHead()
   drawOverlay()
 }
@@ -997,8 +1168,11 @@ function drawOverlay() {
     ctx.restore()
   }
 
+  // テキストは段ごとのキャンバスに描く（段の順番で重なるように）
+  const ctxs = laneCanvases(W, H)
   for (const item of texts) {
-    item.box = tracks.text.hide ? null : drawText(ctx, item, now - item.start, W, H)
+    const lane = laneOf(item.lane)
+    item.box = lane && !lane.hide && ctxs[item.lane] ? drawText(ctxs[item.lane], item, now - item.start, W, H) : null
     // 選んでるテキストは点線で囲む
     if (item.box && item.id === pickedText) {
       const b = item.box
@@ -1012,11 +1186,32 @@ function drawOverlay() {
   }
 }
 
+// 段がロックされてる？
+function laneLocked(id) {
+  const l = laneOf(id)
+  return !!(l && l.lock)
+}
+
+function clipLocked(c) {
+  return overlays.includes(c) ? laneLocked(c.lane) : mainLane().lock
+}
+
 // 選んでる動画が今映ってたら、その場所（W×H の画面の中で）
 function pickedBox(W, H) {
   const c = pickedClip()
-  if (!c || !main.on || main.clip !== c) return null
-  const inside = now - startOf(current)
+  return c ? clipBox(c, W, H) : null
+}
+
+function clipBox(c, W, H) {
+  let inside
+  if (overlays.includes(c)) {
+    const P = ovPlayers[c.id]
+    if (!P || !P.on) return null
+    inside = now - c.at
+  } else {
+    if (!main.on || main.clip !== c || mainLane().hide) return null
+    inside = now - startOf(current)
+  }
   const tf = tfAt(c, inside)
   const r = c.ratio || 16 / 9
   const fit = r > W / H ? { w: W, h: W / r } : { w: H * r, h: H }
@@ -1048,7 +1243,10 @@ $('overlay').addEventListener('pointerdown', (e) => {
   const y = (e.clientY - r.top) * scale
 
   // 文字（上にあるものから順にさがす）
-  const hit = tracks.text.lock ? null : [...texts].reverse().find((t) => t.box && x > t.box.x - 10 && x < t.box.x + t.box.w + 10 && y > t.box.y - 10 && y < t.box.y + t.box.h + 10)
+  const hit = texts
+    .filter((t) => t.box && !laneLocked(t.lane))
+    .sort((a, b) => laneZ(b.lane) - laneZ(a.lane))
+    .find((t) => x > t.box.x - 10 && x < t.box.x + t.box.w + 10 && y > t.box.y - 10 && y < t.box.y + t.box.h + 10)
   if (hit) {
     pause()
     save()
@@ -1062,18 +1260,27 @@ $('overlay').addEventListener('pointerdown', (e) => {
     return
   }
 
-  // 選んでる動画（四すみの丸なら大きさ、中なら場所）
-  const box = tracks.video.lock ? null : pickedBox(canvas.width, canvas.height)
-  if (box) {
+  // 動画（選んでるものを先に。四すみの丸なら大きさ、中なら場所）
+  // 選んでないものは、手前にあるものから順にさがして、押したら選ぶ
+  const cands = [pickedClip(), ...overlays.filter((c) => ovPlayers[c.id] && ovPlayers[c.id].on).sort((a, b) => laneZ(b.lane) - laneZ(a.lane)), main.on ? main.clip : null]
+  for (const c of cands) {
+    if (!c || clipLocked(c)) continue
+    const box = clipBox(c, canvas.width, canvas.height)
+    if (!box) continue
     const a = (-box.r * Math.PI) / 180
     const lx = (x - box.cx) * Math.cos(a) - (y - box.cy) * Math.sin(a) // 回転をもどした座標
     const ly = (x - box.cx) * Math.sin(a) + (y - box.cy) * Math.cos(a)
-    const corner = Math.abs(Math.abs(lx) - box.w / 2) < 14 * scale && Math.abs(Math.abs(ly) - box.h / 2) < 14 * scale
+    const corner = c.id === picked && Math.abs(Math.abs(lx) - box.w / 2) < 14 * scale && Math.abs(Math.abs(ly) - box.h / 2) < 14 * scale
     const inside = Math.abs(lx) < box.w / 2 && Math.abs(ly) < box.h / 2
     if (corner || inside) {
       pause()
       save()
-      const c = pickedClip()
+      if (c.id !== picked) {
+        picked = c.id
+        focusClip()
+        drawTimeline()
+        drawPanel()
+      }
       const tf = tfAt(c, box.inside)
       overDrag = {
         type: corner ? 'scale' : 'move',
@@ -1186,8 +1393,7 @@ function snapPoints(skip) {
   timeline.forEach((c, i) => {
     if (c !== skip) list.push(startOf(i), startOf(i) + lenOf(c))
   })
-  for (const t of texts) if (t !== skip) list.push(t.start, t.start + t.length)
-  for (const a of audios) if (a !== skip) list.push(a.start, a.start + a.to - a.from)
+  for (const it of freeItems()) if (it !== skip) list.push(itemStart(it), itemEnd(it))
   for (const h of highlights) list.push(h.t)
   return list
 }
@@ -1213,86 +1419,120 @@ function snapMove(start, len, skip) {
   return b
 }
 
+// 選んでいるものを全部やめる
+function unpick() {
+  picked = null
+  pickedText = null
+  pickedAudio = null
+  pickedJoin = null
+}
+
+// 段にのっているものを選ぶ
+function pickItem(it) {
+  unpick()
+  const k = kindOf(it)
+  if (k === 'text') pickedText = it.id
+  if (k === 'audio') pickedAudio = it.id
+  if (k === 'video') picked = it.id
+}
+
 $('inner').addEventListener('mousedown', (e) => {
-  const clipEl = e.target.closest('.clip')
-  const textEl = e.target.closest('.tclip')
-  const audioEl = e.target.closest('.aclip')
   const markEl = e.target.closest('.tmark')
+  const itemEl = e.target.closest('.item')
+  const clipEl = e.target.closest('.clip')
+  const side = e.target.classList.contains('hand') ? e.target.dataset.side : 'move'
 
   if (markEl) {
     // つなぎ目のボタン → そのつなぎ目を選んで、トランジションを開く
+    unpick()
     pickedJoin = timeline[Number(markEl.dataset.index)].id
-    picked = null
-    pickedText = null
-    pickedAudio = null
     tool = 'trans'
     drawTimeline()
     drawPanel()
     return
   }
 
-  if (audioEl) {
-    // 音をつかんだ → 選ぶ（はしなら長さ、まん中なら動かす）
-    const a = audios.find((x) => x.id === Number(audioEl.dataset.id))
+  if (itemEl) {
+    // ほかの段のもの（テキスト・音・動画）をつかんだ → 選ぶ（はしなら長さ、まん中なら動かす）
+    const it = freeItems().find((x) => x.id === Number(itemEl.dataset.id))
+    if (!it) return
     pause()
     save()
-    pickedAudio = a.id
-    focusAudio()
-    const side = e.target.classList.contains('hand') ? e.target.dataset.side : 'move'
-    drag = { type: 'audio', a, side, x0: e.clientX, start: a.start, from: a.from, to: a.to }
-    drawTimeline()
-    drawPanel()
-    return
-  }
-
-  if (textEl) {
-    // テキストをつかんだ → 選ぶ（はしなら長さ、まん中なら動かす）
-    const t = texts.find((x) => x.id === Number(textEl.dataset.id))
-    pause()
-    save()
-    pickedText = t.id
-    focusText()
-    const side = e.target.classList.contains('hand') ? e.target.dataset.side : 'move'
-    drag = { type: 'text', t, side, x0: e.clientX, start: t.start, length: t.length }
+    pickItem(it)
+    drag = { type: 'item', it, side, x0: e.clientX, y0: e.clientY, start: itemStart(it), len: itemLen(it), old: { ...it }, moved: false }
     drawTimeline()
     drawPanel()
     drawOverlay()
     return
   }
 
-  if (e.target.classList.contains('hand')) {
+  if (clipEl && side !== 'move') {
     // 端っこをつかんだ → 長さを変える
     const i = Number(clipEl.dataset.index)
     const c = timeline[i]
     save()
     pause()
+    unpick()
     picked = c.id
-    focusClip()
-    drag = { type: 'trim', i, side: e.target.dataset.side, x0: e.clientX, start: c.start, end: c.end }
+    drag = { type: 'trim', i, side, x0: e.clientX, start: c.start, end: c.end }
     drawTimeline()
     drawPanel()
   } else if (clipEl) {
-    // クリップをつかんだ → 選ぶ（動かしたら並べ替え）
+    // クリップをつかんだ → 選ぶ（横に動かしたら並べ替え、ほかの段に動かしたらそこに置く）
     const i = Number(clipEl.dataset.index)
+    unpick()
     picked = timeline[i].id
-    focusClip()
-    drag = { type: 'move', i, x0: e.clientX, moved: false }
+    drag = { type: 'move', i, x0: e.clientX, y0: e.clientY, moved: false, grab: xOnTrack(e) / zoom - startOf(i) }
     drawTimeline()
     drawPanel()
   } else {
     // 何もないところ → 再生位置を動かす（選ぶのはやめる）
-    if (e.target.closest('#track') || e.target.closest('#ttrack') || e.target.closest('#atrack') || e.target.id === 'inner') {
-      picked = null
-      pickedText = null
-      pickedAudio = null
-      pickedJoin = null
+    if (e.target.closest('#lanes') || e.target.id === 'inner') {
+      unpick()
       drawTimeline()
       drawPanel()
+      drawOverlay()
     }
     drag = { type: 'seek' }
     seek(xOnTrack(e) / zoom)
   }
 })
+
+// ほかの段のものの長さを変える（move = マウスが動いたぶんの秒数）
+function trimItem(d, move) {
+  const it = d.it
+  const o = d.old
+  const k = kindOf(it)
+  const end0 = d.start + d.len // つかむ前のおしり
+  if (k === 'text') {
+    if (d.side === 'right') it.length = Math.max(0.2, snap(end0 + move, it) - it.start)
+    if (d.side === 'left') {
+      it.start = clamp(snap(d.start + move, it), 0, end0 - 0.2)
+      it.length = end0 - it.start
+    }
+  }
+  if (k === 'audio') {
+    if (d.side === 'right') it.to = clamp(snap(end0 + move, it) - it.start + it.from, it.from + 0.2, it.length)
+    if (d.side === 'left') {
+      const shift = clamp(snap(d.start + move, it) - d.start, -o.from, d.len - 0.2)
+      it.start = d.start + shift
+      it.from = o.from + shift
+    }
+  }
+  if (k === 'video') {
+    // 速さを変えてる動画は、その速さのぶん元の動画を多めに動かす
+    if (d.side === 'right') {
+      it.end = clamp(o.end + move * speedAt(it, 1), it.start + 0.1, it.length)
+      const fix = snap(it.at + lenOf(it), it) - (it.at + lenOf(it))
+      if (fix) it.end = clamp(it.end + fix * speedAt(it, 1), it.start + 0.1, it.length)
+    }
+    if (d.side === 'left') {
+      const shift = snap(d.start + move, it) - d.start
+      it.start = clamp(o.start + shift * speedAt(it, 0), 0, it.end - 0.1)
+      it.at = Math.max(0, end0 - lenOf(it)) // おしりはそのまま
+    }
+  }
+}
 
 window.addEventListener('mousemove', (e) => {
   if (!drag) return
@@ -1301,32 +1541,27 @@ window.addEventListener('mousemove', (e) => {
     seek(xOnTrack(e) / zoom)
   }
 
-  if (drag.type === 'text') {
-    const t = drag.t
+  if (drag.type === 'item') {
+    const it = drag.it
     const move = (e.clientX - drag.x0) / zoom
-    if (drag.side === 'move') t.start = Math.max(0, snapMove(drag.start + move, t.length, t))
-    if (drag.side === 'right') t.length = Math.max(0.2, snap(drag.start + drag.length + move, t) - t.start)
-    if (drag.side === 'left') {
-      t.start = clamp(snap(drag.start + move, t), 0, drag.start + drag.length - 0.2)
-      t.length = drag.start + drag.length - t.start
+    if (Math.abs(e.clientX - drag.x0) > 3 || Math.abs(e.clientY - drag.y0) > 3) drag.moved = true
+    if (!drag.moved) return
+    if (drag.side === 'move') {
+      setStart(it, Math.max(0, snapMove(drag.start + move, drag.len, it)))
+      drag.target = laneTarget(e.clientY)
+      drawTimeline()
+      const same = drag.target.lane && drag.target.lane.id === it.lane
+      if (same) hideGhost()
+      else showGhost(drag.target, itemStart(it), drag.len)
+    } else {
+      trimItem(drag, move)
+      drawTimeline()
     }
-    drawTimeline()
-    drawPanel()
+    if (kindOf(it) === 'video') {
+      syncOverlays()
+      drawLayers()
+    }
     drawOverlay()
-  }
-
-  if (drag.type === 'audio') {
-    const a = drag.a
-    const move = (e.clientX - drag.x0) / zoom
-    const len = drag.to - drag.from
-    if (drag.side === 'move') a.start = Math.max(0, snapMove(drag.start + move, len, a))
-    if (drag.side === 'right') a.to = clamp(snap(drag.start + len + move, a) - a.start + a.from, a.from + 0.2, a.length)
-    if (drag.side === 'left') {
-      const shift = clamp(snap(drag.start + move, a) - drag.start, -drag.from, len - 0.2)
-      a.start = drag.start + shift
-      a.from = drag.from + shift
-    }
-    drawTimeline()
   }
 
   if (drag.type === 'trim') {
@@ -1349,10 +1584,36 @@ window.addEventListener('mousemove', (e) => {
   }
 
   if (drag.type === 'move') {
-    if (Math.abs(e.clientX - drag.x0) > 5) drag.moved = true
-    if (drag.moved) showDropLine(dropIndex(xOnTrack(e)))
+    if (Math.abs(e.clientX - drag.x0) > 5 || Math.abs(e.clientY - drag.y0) > 5) drag.moved = true
+    if (!drag.moved) return
+    drag.target = laneTarget(e.clientY)
+    if (drag.target.lane && drag.target.lane.main) {
+      hideGhost()
+      showDropLine(dropIndex(xOnTrack(e)))
+    } else {
+      $('dropLine').classList.add('hidden')
+      const c = timeline[drag.i]
+      showGhost(drag.target, Math.max(0, snapMove(xOnTrack(e) / zoom - drag.grab, lenOf(c), c)), lenOf(c))
+    }
   }
 })
+
+// ほかの段のものを、別の段（またはメインの段）に動かす
+function moveItemTo(it, target, e) {
+  if (target.lane && target.lane.main) {
+    if (kindOf(it) === 'video') {
+      // メインの段に入れる
+      overlays = overlays.filter((x) => x !== it)
+      delete it.at
+      delete it.lane
+      timeline.splice(dropIndex(xOnTrack(e)), 0, it)
+      return
+    }
+    toast('メインの段には動画だけ置けるよ')
+    target = { lane: laneOf(it.lane) }
+  }
+  placeOn(it, target)
+}
 
 window.addEventListener('mouseup', (e) => {
   if (!drag) return
@@ -1363,20 +1624,14 @@ window.addEventListener('mouseup', (e) => {
     changed()
   }
 
-  if (drag.type === 'audio') {
-    const a = drag.a
-    if (a.start === drag.start && a.from === drag.from && a.to === drag.to) {
-      past.pop()
-      seek(xOnTrack(e) / zoom)
-    } else changed()
-  }
-
-  if (drag.type === 'text') {
-    const t = drag.t
-    if (t.start === drag.start && t.length === drag.length) {
+  if (drag.type === 'item') {
+    if (!drag.moved) {
       past.pop()
       seek(xOnTrack(e) / zoom) // クリックしただけ → そこに再生位置を移動
-    } else changed()
+    } else {
+      if (drag.side === 'move') moveItemTo(drag.it, drag.target || { lane: laneOf(drag.it.lane) }, e)
+      changed()
+    }
   }
 
   if (drag.type === 'move' && !drag.moved) {
@@ -1384,17 +1639,32 @@ window.addEventListener('mouseup', (e) => {
   }
 
   if (drag.type === 'move' && drag.moved) {
-    let to = dropIndex(xOnTrack(e))
-    if (to !== drag.i && to !== drag.i + 1) {
+    const target = drag.target
+    if (target.lane && target.lane.main) {
+      let to = dropIndex(xOnTrack(e))
+      if (to !== drag.i && to !== drag.i + 1) {
+        save()
+        const [c] = timeline.splice(drag.i, 1)
+        if (to > drag.i) to--
+        timeline.splice(to, 0, c)
+        changed()
+      }
+    } else if (!(target.lane && target.lane.lock)) {
+      // メインの段から、ほかの段へ
       save()
-      const [c] = timeline.splice(drag.i, 1)
-      if (to > drag.i) to--
-      timeline.splice(to, 0, c)
+      const c = timeline[drag.i]
+      const at = Math.max(0, snapMove(xOnTrack(e) / zoom - drag.grab, lenOf(c), c))
+      timeline.splice(drag.i, 1)
+      c.trans = null
+      c.at = at
+      overlays.push(c)
+      placeOn(c, target)
       changed()
     }
   }
 
   $('dropLine').classList.add('hidden')
+  hideGhost()
   drag = null
 })
 
@@ -1408,6 +1678,17 @@ $('scroll').addEventListener('wheel', (e) => {
 
 // ===== ドラッグ＆ドロップ =====
 
+// タイムラインのどこに落とした？
+function dropSpot(e) {
+  const target = laneTarget(e.clientY)
+  const main = !timeline.length || (target.lane && target.lane.main) // からっぽのときは、どこでもメインの段
+  return {
+    target: main ? { lane: mainLane() } : target,
+    t: Math.max(0, snap(xOnTrack(e) / zoom, null)),
+    at: main ? dropIndex(xOnTrack(e)) : null
+  }
+}
+
 // ファイルをウィンドウに落としたとき、ページが切り替わらないように
 document.addEventListener('dragover', (e) => {
   e.preventDefault()
@@ -1420,9 +1701,10 @@ document.addEventListener('drop', (e) => {
   e.preventDefault()
   document.body.classList.remove('dropping')
   $('dropLine').classList.add('hidden')
+  hideGhost()
 
   const onTimeline = e.target.closest('#timeline')
-  const at = onTimeline ? dropIndex(xOnTrack(e)) : null
+  const drop = onTimeline ? dropSpot(e) : null
   const files = [...e.dataTransfer.files].map((f) => window.api.pathOf(f))
 
   if (files.length && document.body.classList.contains('at-home')) {
@@ -1430,19 +1712,29 @@ document.addEventListener('drop', (e) => {
     return
   }
   if (files.length) {
-    addFiles(files, !!onTimeline, at)
+    addFiles(files, !!onTimeline, drop)
     return
   }
   const itemId = Number(e.dataTransfer.getData('clipcut/item'))
   const item = library.find((x) => x.id === itemId)
-  if (item && onTimeline) addToTimeline(item, at)
+  if (item && onTimeline) putItem(item, drop)
+  dragItem = null
 })
 
 $('timeline').addEventListener('dragover', (e) => {
-  showDropLine(dropIndex(xOnTrack(e)))
+  const d = dropSpot(e)
+  if (d.at !== null && !(dragItem && dragItem.audio)) {
+    hideGhost()
+    showDropLine(d.at)
+  } else {
+    $('dropLine').classList.add('hidden')
+    showGhost(d.at !== null ? { newAt: lanes.indexOf(mainLane()) + 1 } : d.target, d.t, dragItem ? dragItem.length : 3)
+  }
 })
 $('timeline').addEventListener('dragleave', (e) => {
-  if (!$('timeline').contains(e.relatedTarget)) $('dropLine').classList.add('hidden')
+  if ($('timeline').contains(e.relatedTarget)) return
+  $('dropLine').classList.add('hidden')
+  hideGhost()
 })
 
 // ===== キーボード =====
@@ -1531,6 +1823,7 @@ $('nameBtn').onclick = async () => {
 }
 
 window.addEventListener('resize', drawTimeline)
+setupSplits()
 
 // ===== 書き出し =====
 
@@ -1544,9 +1837,9 @@ function pickSize(height) {
 
 function openExport() {
   if (exporting) return $('exportBox').classList.remove('hidden')
-  if (!timeline.length) return toast('先にタイムラインにクリップを入れてね')
+  if (totalTime() <= 0) return toast('先にタイムラインに素材を入れてね')
   pause()
-  $('exportInfo').textContent = `長さ ${fmt(totalTime())}・クリップ ${timeline.length}個`
+  $('exportInfo').textContent = `長さ ${fmt(totalTime())}・段 ${lanes.length}個`
   $('bar').classList.add('hidden')
   $('exportMsg').innerHTML = ''
   $('goBtn').textContent = '書き出す'
@@ -1570,14 +1863,16 @@ $('goBtn').onclick = async () => {
     ratio,
     bg,
     total: totalTime(),
-    hideVideo: tracks.video.hide,
-    muteVideo: tracks.video.mute,
-    audios: tracks.audio.mute ? [] : audios.map((a) => ({ path: a.path, from: a.from, to: a.to, start: a.start, volume: a.volume, fadeIn: a.fadeIn, fadeOut: a.fadeOut }))
+    hideVideo: mainLane().hide,
+    muteVideo: mainLane().mute,
+    audios: audios
+      .filter((a) => !laneOf(a.lane).mute)
+      .map((a) => ({ path: a.path, from: a.from, to: a.to, start: a.start, volume: a.volume, fadeIn: a.fadeIn, fadeOut: a.fadeOut }))
   }
 
   $('bar').classList.remove('hidden')
   $('exportMsg').textContent = '文字を準備中…'
-  options.texts = tracks.text.hide ? [] : await makeTextLayers(options.size, options.fps)
+  options.layers = await makeLayers(options.size, options.fps)
   $('exportMsg').textContent = ''
   const result = await window.api.exportVideo(clips, options)
 
@@ -1600,28 +1895,39 @@ $('goBtn').onclick = async () => {
 }
 
 // 書き出し（と字幕）に渡すクリップの情報
+function clipInfo(c) {
+  const keys = ['path', 'start', 'end', 'ratio', 'speed', 'speedCurve', 'volume', 'volumeCurve', 'blur', 'tf', 'keys', 'effect', 'filter', 'grain', 'fadeIn', 'fadeOut']
+  const info = {}
+  for (const k of keys) info[k] = c[k]
+  return info
+}
+
 function exportClips() {
-  return timeline.map((c, i) => ({
-    path: c.path,
-    start: c.start,
-    end: c.end,
-    ratio: c.ratio,
-    speed: c.speed,
-    speedCurve: c.speedCurve,
-    volume: c.volume,
-    volumeCurve: c.volumeCurve,
-    blur: c.blur,
-    tf: c.tf,
-    keys: c.keys,
-    effect: c.effect,
-    td: transDur(i),
-    ttype: c.trans ? c.trans.type : 'none'
-  }))
+  return timeline.map((c, i) => ({ ...clipInfo(c), td: transDur(i), ttype: c.trans ? c.trans.type : 'none' }))
+}
+
+// メイン以外の段のもの（テキスト・動画）を、奥から手前の順に並べる
+async function makeLayers(size, fps) {
+  await window.api.clearTextLayers()
+  const total = totalTime()
+  const list = []
+  let n = 0
+  for (const l of layerOrder()) {
+    if (l.hide) continue
+    const items = freeItems()
+      .filter((it) => it.lane === l.id && kindOf(it) !== 'audio' && itemStart(it) < total)
+      .sort((a, b) => itemStart(a) - itemStart(b))
+    for (const it of items) {
+      if (kindOf(it) === 'text') list.push({ type: 'text', list: await makeTextLayer(it, n++, size, fps), start: it.start })
+      else list.push({ type: 'video', clip: { ...clipInfo(it), at: it.at }, sound: !l.mute })
+    }
+  }
+  return list
 }
 
 // テキストを書き出し用の画像にする
 // 動いているところは1コマずつ、止まっているところは1枚にまとめる
-async function makeTextLayers(size, fps) {
+async function makeTextLayer(item, n, size, fps) {
   const { W, H } = canvasSize(ratio, size)
   const total = totalTime()
   const canvas = document.createElement('canvas')
@@ -1629,11 +1935,7 @@ async function makeTextLayers(size, fps) {
   canvas.height = H
   const ctx = canvas.getContext('2d')
   const step = 1 / fps
-  const layers = []
-  await window.api.clearTextLayers()
-
-  for (const item of texts) {
-    if (item.start >= total) continue
+  {
     const len = Math.min(item.length, total - item.start)
     const frames = []
     let t = 0
@@ -1649,10 +1951,8 @@ async function makeTextLayers(size, fps) {
       frames.push({ png: new Uint8Array(await blob.arrayBuffer()), dur })
       t += dur
     }
-    const list = await window.api.saveTextLayer(layers.length, frames)
-    layers.push({ list, start: item.start })
+    return window.api.saveTextLayer(n, frames)
   }
-  return layers
 }
 
 $('cancelBtn').onclick = () => {
@@ -1765,9 +2065,11 @@ async function makeCaptions() {
   // 前に自動で作った字幕は消して、作り直す
   save()
   texts = texts.filter((t) => !t.sub)
+  cleanLanes()
+  const lane = newLane(lanes.indexOf(mainLane())).id // 字幕はメインのすぐ上の段にまとめる
   for (const seg of r.segments) {
     const item = newText(nextId++, seg.from)
-    Object.assign(item, CAPTION_STYLE, { text: seg.text, length: Math.max(0.4, seg.to - seg.from), sub: true })
+    Object.assign(item, CAPTION_STYLE, { text: seg.text, length: Math.max(0.4, seg.to - seg.from), sub: true, lane })
     texts.push(item)
   }
   changed()
@@ -1947,6 +2249,7 @@ function toolsMoved() {
 }
 
 $('popPreview').onclick = () => (popups.preview ? popIn('preview') : popOut('preview', $('screen'), previewMoved))
+$('fullBtn').onclick = () => $('popPreview').onclick()
 $('backPreview').onclick = () => popIn('preview')
 $('popTools').onclick = () => (popups.tools ? popIn('tools') : popOut('tools', $('drawer'), toolsMoved))
 
@@ -1999,15 +2302,26 @@ function projectData() {
       const { id, ...rest } = a
       return rest
     }),
+    overlays: overlays.map((c) => {
+      const { id, url, ...rest } = c
+      return rest
+    }),
+    lanes,
     ratio,
     bg,
     highlights,
-    tracks,
     zoom,
     blur: allBlur,
     size: $('sizeSel').value,
     fps: $('fpsSel').value
   }
+}
+
+// 「自動保存済: 16:40:47」
+function showSaved(time) {
+  const d = new Date(time || Date.now())
+  const two = (n) => String(n).padStart(2, '0')
+  $('saveText').textContent = `自動保存済: ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`
 }
 
 // ちょっと待ってから保存（連続で変えたときに何回も保存しないように）
@@ -2024,7 +2338,7 @@ async function saveNow() {
   saveTimer = null
   project = projectData()
   await window.api.saveProject(project)
-  $('saveText').textContent = '保存済み'
+  showSaved(project.updatedAt)
 }
 
 // アプリを閉じるとき、保存がまだなら今すぐ保存
@@ -2053,6 +2367,8 @@ async function openProject(p) {
   timeline = (p.timeline || []).map((c) => ({ ...c, id: nextId++, url: window.api.toUrl(c.path) }))
   texts = (p.texts || []).map((t) => ({ ...t, id: nextId++ }))
   audios = (p.audios || []).map((a) => ({ ...a, id: nextId++ }))
+  overlays = (p.overlays || []).map((c) => ({ ...c, id: nextId++, url: window.api.toUrl(c.path) }))
+  loadLanes(p)
   // つなぎ目の「前のクリップ」を新しいidにつけ直す
   timeline.forEach((c, i) => {
     if (c.trans && i > 0) c.trans.prev = timeline[i - 1].id
@@ -2065,7 +2381,6 @@ async function openProject(p) {
   pickedAudio = null
   applyRatio()
   tool = 'media'
-  tracks = JSON.parse(JSON.stringify(p.tracks || TRACKS0))
   zoom = p.zoom || 40
   allBlur = p.blur || 0
   $('zoom').value = zoom
@@ -2078,7 +2393,7 @@ async function openProject(p) {
   current = -1
   player.dataset.path = ''
   $('nameBtn').textContent = p.name
-  $('saveText').textContent = '保存済み'
+  showSaved(p.updatedAt)
 
   document.body.classList.remove('at-home')
   drawLibrary()
@@ -2088,6 +2403,31 @@ async function openProject(p) {
 
   const missing = await window.api.missingFiles(library.map((x) => x.path))
   if (missing.length) toast(`見つからない動画が${missing.length}個あるよ（移動か削除されたかも）`)
+}
+
+// 段を読み込む（段のidは新しく付け直す。段がない古いプロジェクトは、ここで作る）
+function loadLanes(p) {
+  if (p.lanes) {
+    const newId = {}
+    lanes = p.lanes.map((l) => {
+      const id = l.main ? 0 : nextId++
+      newId[l.id] = id
+      return { ...l, id }
+    })
+    for (const it of freeItems()) it.lane = newId[it.lane]
+    fixLanes()
+    return
+  }
+  // 古いプロジェクト：テキストはメインの上、音は下に並べる（前の「ロック・表示・音」もそのまま）
+  const old = p.tracks || {}
+  lanes = [{ id: 0, main: true, lock: false, hide: false, mute: false, ...(old.video || {}) }]
+  for (const it of [...texts, ...audios]) it.lane = null
+  fixLanes()
+  for (const l of lanes) {
+    if (l.main) continue
+    const kind = kindOf(freeItems().find((it) => it.lane === l.id))
+    Object.assign(l, (kind === 'text' ? old.text : old.audio) || {})
+  }
 }
 
 async function goHome() {
