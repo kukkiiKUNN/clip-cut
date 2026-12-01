@@ -7,20 +7,39 @@
   <title>ClipCut</title>
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="at-home">
 
   <!-- 上のバー -->
   <header id="top">
-    <div class="logo">Clip<span>Cut</span></div>
+    <div class="logo home-only">Clip<span>Cut</span></div>
+    <button id="backBtn" class="small editor-only" title="プロジェクト一覧に戻る">‹ 一覧</button>
+    <button id="nameBtn" class="editor-only" title="クリックで名前を変える"></button>
+    <span id="saveText" class="dim editor-only"></span>
     <div id="version" class="dim"></div>
     <div id="updateBar" class="update hidden">
       <span id="updateText"></span>
       <button id="updateBtn" class="small">アップデート</button>
     </div>
     <div class="grow"></div>
-    <button id="exportBtn" class="main-btn">書き出し</button>
+    <button id="exportBtn" class="main-btn editor-only">書き出し</button>
   </header>
 
+  <!-- 最初の画面：プロジェクト一覧 -->
+  <div id="home" class="home-only">
+    <div class="home-wrap">
+      <h1>プロジェクト</h1>
+      <div id="projList">
+        <div id="newBtn" class="proj new">
+          <div class="plus">＋</div>
+          新しいプロジェクト
+          <span class="dim">動画をここにドラッグしてもOK</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 編集画面 -->
+  <div id="editor" class="editor-only">
   <main>
     <!-- 左：素材 -->
     <aside id="library">
@@ -69,6 +88,20 @@
       </div>
     </div>
   </section>
+  </div>
+
+  <!-- 名前入力・確認の小さい画面 -->
+  <div id="askBox" class="modal hidden">
+    <div class="card">
+      <h2 id="askTitle"></h2>
+      <div id="askText" class="dim"></div>
+      <input id="askInput" type="text" spellcheck="false">
+      <div class="row">
+        <button id="askNo">キャンセル</button>
+        <button id="askYes" class="main-btn">OK</button>
+      </div>
+    </div>
+  </div>
 
   <!-- 書き出しの画面 -->
   <div id="exportBox" class="modal hidden">

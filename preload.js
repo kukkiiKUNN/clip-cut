@@ -8,6 +8,12 @@ contextBridge.exposeInMainWorld('api', {
   getVersion: () => ipcRenderer.invoke('get-version'),
   pickVideos: () => ipcRenderer.invoke('pick-videos'),
 
+  listProjects: () => ipcRenderer.invoke('list-projects'),
+  saveProject: (data) => ipcRenderer.invoke('save-project', data),
+  saveProjectNow: (data) => ipcRenderer.sendSync('save-project-now', data),
+  deleteProject: (id) => ipcRenderer.invoke('delete-project', id),
+  missingFiles: (paths) => ipcRenderer.invoke('missing-files', paths),
+
   // ファイルの場所 → <video>で読める形に
   toUrl: (filePath) => pathToFileURL(filePath).href,
   // ドラッグされたファイル → ファイルの場所

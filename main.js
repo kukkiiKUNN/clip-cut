@@ -3,6 +3,7 @@
 
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron')
 const path = require('path')
+const fs = require('fs')
 const exporter = require('./exporter')
 const updater = require('./updater')
 
@@ -43,6 +44,9 @@ function makeMenu() {
     {
       label: 'ファイル',
       submenu: [
+        { label: '新しいプロジェクト', accelerator: 'CmdOrCtrl+N', click: () => tell('new-project') },
+        { label: 'プロジェクト一覧に戻る', click: () => tell('home') },
+        { type: 'separator' },
         { label: '動画を読み込む…', accelerator: 'CmdOrCtrl+O', click: () => tell('open') },
         { label: '書き出す…', accelerator: 'CmdOrCtrl+E', click: () => tell('export') }
       ]
@@ -76,6 +80,51 @@ app.on('window-all-closed', () => app.quit())
 // ===== 画面側からのお願いを受け取る =====
 
 ipcMain.handle('get-version', () => app.getVersion())
+
+// ===== プロジェクトの保存場所 =====
+// ~/Library/Application Support/ClipCut/projects/〇〇.json
+
+function projectFolder() {
+  const folder = path.join(app.getPath('userData'), 'projects')
+  fs.mkdirSync(folder, { recursive: true })
+  return folder
+}
+
+function projectFile(id) {
+  if (!/^[a-z0-9]+$/.test(id)) throw new Error('へんなID')
+  return path.join(projectFolder(), id + '.json')
+}
+
+function writeProject(data) {
+  const file = projectFile(data.id)
+  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 1))
+  fs.renameSync(file + '.tmp', file) // 書き込み途中で壊れないように
+}
+
+ipcMain.handle('list-projects', () => {
+  const list = []
+  for (const name of fs.readdirSync(projectFolder())) {
+    if (!name.endsWith('.json')) continue
+    try {
+      list.push(JSON.parse(fs.readFileSync(path.join(projectFolder(), name), 'utf8')))
+    } catch {}
+  }
+  return list.sort((a, b) => b.updatedAt - a.updatedAt) // 新しい順
+})
+
+ipcMain.handle('save-project', (event, data) => writeProject(data))
+
+// アプリを閉じる直前用（すぐ保存）
+ipcMain.on('save-project-now', (event, data) => {
+  writeProject(data)
+  event.returnValue = true
+})
+
+// 削除はゴミ箱へ（あとで戻せる）
+ipcMain.handle('delete-project', (event, id) => shell.trashItem(projectFile(id)))
+
+// 見つからない動画ファイルを探す
+ipcMain.handle('missing-files', (event, paths) => paths.filter((p) => !fs.existsSync(p)))
 
 // 動画ファイルを選ぶ
 ipcMain.handle('pick-videos', async () => {

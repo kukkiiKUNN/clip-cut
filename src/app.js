@@ -15,6 +15,8 @@ let future = []     // 「やり直す」用
 let nextId = 1
 let drag = null     // マウスでドラッグ中のもの
 let exporting = false
+let project = null   // 開いているプロジェクト
+let saveTimer = null
 
 const FRAME = 1 / 60 // 1コマ
 
@@ -114,6 +116,7 @@ async function addFiles(paths, toTimeline = false, at = null) {
     }
   }
   drawLibrary()
+  saveSoon()
 }
 
 function drawLibrary() {
@@ -186,6 +189,7 @@ function redo() {
 function changed() {
   drawTimeline()
   seek(Math.min(now, totalTime()))
+  saveSoon()
 }
 
 // ===== 編集 =====
@@ -512,6 +516,10 @@ document.addEventListener('drop', (e) => {
   const at = onTimeline ? dropIndex(xOnTrack(e)) : null
   const files = [...e.dataTransfer.files].map((f) => window.api.pathOf(f))
 
+  if (files.length && document.body.classList.contains('at-home')) {
+    newProject().then(() => addFiles(files, true))
+    return
+  }
   if (files.length) {
     addFiles(files, !!onTimeline, at)
     return
@@ -530,8 +538,16 @@ $('timeline').addEventListener('dragleave', (e) => {
 
 // ===== キーボード =====
 
+function busy() {
+  return (
+    document.body.classList.contains('at-home') ||
+    !$('exportBox').classList.contains('hidden') ||
+    !$('askBox').classList.contains('hidden')
+  )
+}
+
 document.addEventListener('keydown', (e) => {
-  if (!$('exportBox').classList.contains('hidden')) return
+  if (busy()) return
   if (e.metaKey || e.ctrlKey) return // ⌘のショートカットはメニューにまかせる
   if (e.target.tagName === 'SELECT') return
 
@@ -578,6 +594,17 @@ $('redoBtn').onclick = redo
 $('fitBtn').onclick = fitZoom
 $('zoom').oninput = () => zoomTo(Number($('zoom').value))
 $('exportBtn').onclick = openExport
+$('sizeSel').onchange = saveSoon
+$('fpsSel').onchange = saveSoon
+$('backBtn').onclick = goHome
+$('newBtn').onclick = newProject
+$('nameBtn').onclick = async () => {
+  const name = await ask({ title: 'プロジェクトの名前', input: project.name })
+  if (!name) return
+  project.name = name
+  $('nameBtn').textContent = name
+  saveSoon()
+}
 
 window.addEventListener('resize', drawTimeline)
 
@@ -675,17 +702,206 @@ window.api.onUpdateProgress((p) => {
 // ===== メニューから =====
 
 window.api.onMenu((name) => {
-  if (!$('exportBox').classList.contains('hidden') && name !== 'check-update') return
+  if (name === 'check-update') return checkUpdate(true)
+  if (!$('askBox').classList.contains('hidden')) return
+  if (name === 'new-project') return newProject()
+  if (busy()) return
+  if (name === 'home') goHome()
   if (name === 'open') openFiles()
   if (name === 'export') openExport()
   if (name === 'undo') undo()
   if (name === 'redo') redo()
-  if (name === 'check-update') checkUpdate(true)
 })
+
+
+// ===== プロジェクト =====
+
+function makeId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+}
+
+// 「12/1 09:20」
+function dateText(time) {
+  const d = new Date(time)
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`
+}
+
+// 保存する中身を作る
+function projectData() {
+  return {
+    id: project.id,
+    name: project.name,
+    createdAt: project.createdAt,
+    updatedAt: Date.now(),
+    library: library.map((x) => ({ path: x.path, name: x.name, length: x.length, height: x.height })),
+    timeline: timeline.map((c) => ({ path: c.path, name: c.name, length: c.length, start: c.start, end: c.end })),
+    zoom,
+    size: $('sizeSel').value,
+    fps: $('fpsSel').value
+  }
+}
+
+// ちょっと待ってから保存（連続で変えたときに何回も保存しないように）
+function saveSoon() {
+  if (!project) return
+  $('saveText').textContent = '保存中…'
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(saveNow, 400)
+}
+
+async function saveNow() {
+  if (!project) return
+  clearTimeout(saveTimer)
+  saveTimer = null
+  project = projectData()
+  await window.api.saveProject(project)
+  $('saveText').textContent = '保存済み ✓'
+}
+
+// アプリを閉じるとき、保存がまだなら今すぐ保存
+window.addEventListener('beforeunload', () => {
+  if (project && saveTimer) window.api.saveProjectNow(projectData())
+})
+
+async function newProject() {
+  if (project) await saveNow()
+  const list = await window.api.listProjects()
+  const p = {
+    id: makeId(),
+    name: `プロジェクト ${list.length + 1}`,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    library: [],
+    timeline: []
+  }
+  await window.api.saveProject(p)
+  await openProject(p)
+}
+
+async function openProject(p) {
+  project = p
+  library = (p.library || []).map((x) => ({ ...x, id: nextId++, url: window.api.toUrl(x.path) }))
+  timeline = (p.timeline || []).map((c) => ({ ...c, id: nextId++, url: window.api.toUrl(c.path) }))
+  zoom = p.zoom || 40
+  $('zoom').value = zoom
+  $('sizeSel').value = p.size || '1080'
+  $('fpsSel').value = p.fps || '60'
+  past = []
+  future = []
+  picked = null
+  now = 0
+  current = -1
+  player.dataset.path = ''
+  $('nameBtn').textContent = p.name
+  $('saveText').textContent = '保存済み ✓'
+
+  document.body.classList.remove('at-home')
+  drawLibrary()
+  drawTimeline()
+  seek(0)
+
+  const missing = await window.api.missingFiles(library.map((x) => x.path))
+  if (missing.length) toast(`見つからない動画が${missing.length}個あるよ（移動か削除されたかも）`)
+}
+
+async function goHome() {
+  pause()
+  await saveNow()
+  project = null
+  document.body.classList.add('at-home')
+  drawHome()
+}
+
+// プロジェクト一覧を描く
+async function drawHome() {
+  const list = await window.api.listProjects()
+  const box = $('projList')
+  box.querySelectorAll('.proj:not(.new)').forEach((el) => el.remove())
+
+  for (const p of list) {
+    const clips = p.timeline || []
+    const first = clips[0] || (p.library || [])[0]
+    const total = clips.reduce((sum, c) => sum + c.end - c.start, 0)
+
+    const el = document.createElement('div')
+    el.className = 'proj'
+    el.innerHTML = `
+      <div class="thumb"></div>
+      <div class="info"><div class="title"></div><div class="meta"></div></div>
+      <div class="acts">
+        <button class="small ren" title="名前を変える">✎</button>
+        <button class="small del" title="削除">🗑</button>
+      </div>`
+
+    if (first) {
+      const v = document.createElement('video')
+      v.muted = true
+      v.preload = 'metadata'
+      v.src = window.api.toUrl(first.path) + '#t=' + ((first.start || 0) + 1)
+      el.querySelector('.thumb').appendChild(v)
+    } else {
+      el.querySelector('.thumb').innerHTML = '<div class="no-thumb">🎮</div>'
+    }
+    el.querySelector('.title').textContent = p.name
+    el.querySelector('.meta').textContent = `${dateText(p.updatedAt)} ・ ${fmt(total).slice(0, -3)} ・ クリップ ${clips.length}個`
+
+    el.onclick = () => openProject(p)
+
+    el.querySelector('.ren').onclick = async (e) => {
+      e.stopPropagation()
+      const name = await ask({ title: '名前を変える', input: p.name })
+      if (!name) return
+      p.name = name
+      await window.api.saveProject(p)
+      drawHome()
+    }
+
+    el.querySelector('.del').onclick = async (e) => {
+      e.stopPropagation()
+      const ok = await ask({
+        title: `「${p.name}」を削除する？`,
+        text: 'プロジェクトはゴミ箱に移動するよ。動画ファイル自体は消えないから安心してね。',
+        yes: '削除',
+        danger: true
+      })
+      if (!ok) return
+      await window.api.deleteProject(p.id)
+      drawHome()
+    }
+
+    box.appendChild(el)
+  }
+}
+
+// 名前入力・確認の画面（OKなら入力した文字 or true、キャンセルなら null）
+function ask({ title, text = '', input = null, yes = 'OK', danger = false }) {
+  return new Promise((resolve) => {
+    $('askTitle').textContent = title
+    $('askText').textContent = text
+    $('askInput').classList.toggle('hidden', input === null)
+    $('askInput').value = input || ''
+    $('askYes').textContent = yes
+    $('askYes').classList.toggle('danger', danger)
+    $('askBox').classList.remove('hidden')
+    if (input !== null) setTimeout(() => $('askInput').select(), 50)
+
+    function done(answer) {
+      $('askBox').classList.add('hidden')
+      resolve(answer)
+    }
+    $('askYes').onclick = () => done(input === null ? true : $('askInput').value.trim() || null)
+    $('askNo').onclick = () => done(null)
+    $('askInput').onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.isComposing) $('askYes').click() // 日本語の変換中はEnterで決定しない
+      if (e.key === 'Escape') done(null)
+    }
+  })
+}
 
 // ===== スタート =====
 
 window.api.getVersion().then((v) => ($('version').textContent = 'v' + v))
-drawLibrary()
-drawTimeline()
+drawHome()
 setTimeout(() => checkUpdate(false), 2000)
