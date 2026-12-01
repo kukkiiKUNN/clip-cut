@@ -1,15 +1,28 @@
-// ===== 左の引き出し（メディア・テキスト・速度・音量・エフェクト）=====
+// ===== 左のライブラリと、右のインスペクター（選んだものの設定）=====
 // timeline, texts, picked などは app.js のものを使う
 
-let tool = 'media'                         // 今開いている道具
-let drawerOpen = true                      // 引き出しが開いてる？
+let tool = 'media'                         // 左で開いているタブ
+let drawerOpen = true                      // （前のバージョンの名残：いつも true）
+let itab = { clip: 'video', text: 'text', audio: 'audio', none: 'detail' } // 右のタブ（選んでるものごと）
 let pickedPoint = { speed: 0, volume: 0 }  // カーブで選んでいる点の番号
 let dragPoint = null                       // ドラッグ中の点
 let allBlur = 0                            // 動画全体のモーションブラー
 let editingId = null                       // 今フォームに出しているテキストのid
 let editingAudio = null                    // 今フォームに出している音のid
 
-const CLIP_TOOLS = ['transform', 'speed', 'volume', 'trans'] // クリップを選ばないと使えない道具
+// 右のインスペクターのタブ
+const ITABS = {
+  clip: [['video', '動画'], ['speed', '速度'], ['volume', '音声'], ['effect', 'エフェクト'], ['trans', 'つなぎ目']],
+  text: [['text', 'テキスト'], ['anim', 'アニメーション']],
+  audio: [['audio', '音声']],
+  none: [['detail', '詳細']]
+}
+
+// 左のカテゴリ
+const CATS = {
+  media: ['メディア'], audio: ['自分の音'], text: ['テキスト', 'スタイル'], caption: ['自動字幕'],
+  effect: ['動画エフェクト'], trans: ['トランジション'], highlight: ['ハイライト']
+}
 
 // 速度と音量の設定（ほとんど同じ作りなので、まとめて書く）
 const KINDS = {
@@ -261,90 +274,111 @@ function drawCurve(kind, c) {
   svg.innerHTML = html
 }
 
-// ===== 引き出しを今の状態に合わせる =====
+// ===== パネルを今の状態に合わせる =====
+
+// 今、何を選んでる？
+function selMode() {
+  if (pickedClip()) return 'clip'
+  if (pickedTextItem()) return 'text'
+  if (pickedAudioItem()) return 'audio'
+  return 'none'
+}
 
 function drawPanel() {
-  $$('#rail button[data-tool]').forEach((b) => b.classList.toggle('on', drawerOpen && b.dataset.tool === tool))
-  $('main').classList.toggle('closed', !drawerOpen || !!popups.tools) // 別ウィンドウに出てるときは、ここは閉じる
-
-  const c = pickedClip()
-  const needClip = CLIP_TOOLS.includes(tool) && !c
-  $$('.pane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== tool || needClip))
-  $('needClip').classList.toggle('hidden', !needClip)
-  $$('.clip-name').forEach((el) => (el.textContent = c ? c.name : ''))
-
-  // エフェクト
-  $('clipBlurBox').classList.toggle('hidden', !c)
-  $('allBlur').value = allBlur
-  $('allBlurText').textContent = allBlur
-  if (c) {
-    $('clipBlur').value = c.blur || 0
-    $('clipBlurText').textContent = c.blur || 0
-  }
-
-  if (tool === 'text') drawTextPane()
-  if (tool === 'audio') drawAudioPane()
-  if (tool === 'canvas') drawCanvasPane()
+  // 左：ライブラリ
+  $$('#tabs button[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool))
+  $$('.pane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== tool))
+  $('cats').innerHTML = (CATS[tool] || []).map((n, i) => `<button class="${i === 0 ? 'on' : ''}">${n}</button>`).join('')
+  $('main').classList.toggle('closed', !!popups.tools) // 別ウィンドウに出てるときは、ここは閉じる
   if (tool === 'highlight') drawHlList()
-  if (tool === 'effect') drawFxPane(c)
-  if (!c) return
-  if (tool === 'transform') drawTfPane(c)
-  if (tool === 'trans') drawTransPane(c)
+  const c = pickedClip()
+  $$('#fxList .fx').forEach((el) => el.classList.toggle('on', !!c && el.dataset.v === (c.effect ? c.effect.type : 'none')))
+  $$('#transList .fx').forEach((el) => el.classList.toggle('on', !!c && el.dataset.v === (c.trans ? c.trans.type : 'none')))
 
-  for (const kind of ['speed', 'volume']) {
-    const k = KINDS[kind]
-    const box = $('tab-' + kind)
-    const isCurve = !!c[k.curveKey]
-    box.querySelectorAll('.mode').forEach((b) => b.classList.toggle('on', (b.dataset.mode === 'curve') === isCurve))
-    box.querySelector('.normal').classList.toggle('hidden', isCurve)
-    box.querySelector('.curve-box').classList.toggle('hidden', !isCurve)
+  // 右：インスペクター
+  const mode = selMode()
+  const tabs = ITABS[mode]
+  if (!tabs.some((t) => t[0] === itab[mode])) itab[mode] = tabs[0][0]
+  const cur = itab[mode]
+  $('itabs').innerHTML = tabs.map(([k, n]) => `<button data-itab="${k}" class="${k === cur ? 'on' : ''}">${n}</button>`).join('')
+  $('itabs').querySelectorAll('button').forEach((b) => {
+    b.onclick = () => {
+      itab[mode] = b.dataset.itab
+      drawPanel()
+    }
+  })
+  const pane = cur === 'anim' ? 'text' : cur
+  $$('.ipane').forEach((p) => p.classList.toggle('hidden', p.dataset.ipane !== pane))
 
-    const v = constValue(c, kind)
-    box.querySelector('.value').textContent = showValue(kind, v)
-    if (!isFocused(box.querySelector('.slider'))) {
-      box.querySelector('.slider').value = Math.round(toRate(kind, v) * 1000)
-    }
-    if (isCurve) {
-      const pts = c[k.curveKey]
-      pickedPoint[kind] = clamp(pickedPoint[kind], 0, pts.length - 1)
-      box.querySelector('.point-value').textContent = showValue(kind, pts[pickedPoint[kind]].y)
-      drawCurve(kind, c)
-    }
+  if (mode === 'clip') {
+    if (cur === 'video') drawTfPane(c)
+    if (cur === 'speed' || cur === 'volume') drawKind(cur, c)
+    if (cur === 'effect') drawFxPane(c)
+    if (cur === 'trans') drawTransPane(c)
   }
-  $('tab-speed').querySelector('.info').textContent = `長さ ${fmt(lenOf(c))}（元の長さ ${fmt(c.end - c.start)}）`
-  $('tab-volume').querySelector('.info').textContent = '※100%より大きい音はプレビューでは100%で鳴るよ（書き出しではちゃんと大きくなる）'
+  if (mode === 'text') drawTextPane(cur)
+  if (mode === 'audio') drawAudioPane()
+  if (mode === 'none') drawDetail()
 }
 
-// 再生中にグラフの赤い線だけ動かす
+// 速度・音量のタブの中身
+function drawKind(kind, c) {
+  const k = KINDS[kind]
+  const box = $('tab-' + kind)
+  const isCurve = !!c[k.curveKey]
+  box.querySelectorAll('.mode').forEach((b) => b.classList.toggle('on', (b.dataset.mode === 'curve') === isCurve))
+  box.querySelector('.normal').classList.toggle('hidden', isCurve)
+  box.querySelector('.curve-box').classList.toggle('hidden', !isCurve)
+
+  const v = constValue(c, kind)
+  box.querySelector('.value').textContent = showValue(kind, v)
+  if (!isFocused(box.querySelector('.slider'))) box.querySelector('.slider').value = Math.round(toRate(kind, v) * 1000)
+  if (isCurve) {
+    const pts = c[k.curveKey]
+    pickedPoint[kind] = clamp(pickedPoint[kind], 0, pts.length - 1)
+    box.querySelector('.point-value').textContent = showValue(kind, pts[pickedPoint[kind]].y)
+    drawCurve(kind, c)
+  }
+  box.querySelector('.info').textContent =
+    kind === 'speed'
+      ? `長さ ${fmt(lenOf(c))}（元の長さ ${fmt(c.end - c.start)}）`
+      : '※100%より大きい音はプレビューでは100%で鳴るよ（書き出しではちゃんと大きくなる）'
+}
+
+// 何も選んでないとき：詳細
+function drawDetail() {
+  $('dName').textContent = project ? project.name : ''
+  $('dLength').textContent = fmt(totalTime())
+  drawCanvasPane()
+  if (!isFocused($('allBlur'))) $('allBlur').value = allBlur
+  $('allBlurText').textContent = allBlur
+}
+
+// 再生中に、右のパネルの「時間で変わるところ」だけ描き直す
 function drawPanelHead() {
   const c = pickedClip()
-  if (c && drawerOpen && tool === 'transform') drawTfPane(c) // 時間が動くと値も変わる（キーフレーム）
-  if (!c || !drawerOpen || (tool !== 'speed' && tool !== 'volume')) return
-  if (c[KINDS[tool].curveKey] && !dragPoint) drawCurve(tool, c)
+  if (!c) return
+  if (itab.clip === 'video') drawTfPane(c) // キーフレームで値が変わる
+  const kind = itab.clip
+  if ((kind === 'speed' || kind === 'volume') && c[KINDS[kind].curveKey] && !dragPoint) drawCurve(kind, c)
 }
 
-// クリップを選んだとき：引き出しをクリップの設定にする
+// クリップを選んだとき
 function focusClip() {
   pickedText = null
   pickedAudio = null
-  if (!CLIP_TOOLS.includes(tool) && tool !== 'effect') tool = 'transform'
-  drawerOpen = true
 }
 
-// 音を選んだとき：引き出しをオーディオにする
+// 音を選んだとき
 function focusAudio() {
   picked = null
   pickedText = null
-  tool = 'audio'
-  drawerOpen = true
 }
 
-// テキストを選んだとき：引き出しをテキストにする
+// テキストを選んだとき
 function focusText() {
   picked = null
   pickedAudio = null
-  tool = 'text'
-  drawerOpen = true
 }
 
 // ===== テキストの引き出し =====
@@ -364,7 +398,7 @@ function addText(style) {
 
 const options = (list) => Object.entries(list).map(([v, name]) => `<option value="${v}">${name}</option>`).join('')
 
-function drawTextPane() {
+function drawTextPane(cur) {
   const box = $('textEdit')
   const it = pickedTextItem()
   if (!it) {
@@ -375,6 +409,7 @@ function drawTextPane() {
   if (it.id !== editingId) {
     editingId = it.id
     box.innerHTML = `
+      <div class="tx-basic">
       <textarea data-k="text" rows="2" placeholder="文字を入力"></textarea>
       <div class="sub">文字</div>
       <div class="row2"><span>フォント</span><select data-k="font">${Object.keys(FONTS).map((f) => `<option>${f}</option>`).join('')}</select></div>
@@ -386,13 +421,15 @@ function drawTextPane() {
       <div class="sub">タイミング（秒）</div>
       <div class="row2"><span>出る時間</span><input type="number" data-k="start" min="0" step="0.1"></div>
       <div class="row2"><span>長さ</span><input type="number" data-k="length" min="0.2" step="0.1"></div>
-      <div class="sub">アニメーション</div>
+      <button class="del-text">このテキストを削除</button>
+      </div>
+      <div class="tx-anim">
       <div class="row2"><span>出るとき</span><select data-k="inAnim">${options(IN_ANIMS)}</select></div>
       <div class="row2"><span>└ 秒数</span><input type="range" data-k="inDur" min="0.1" max="3" step="0.1"><b class="num" data-show="inDur"></b></div>
       <div class="row2"><span>消えるとき</span><select data-k="outAnim">${options(OUT_ANIMS)}</select></div>
       <div class="row2"><span>└ 秒数</span><input type="range" data-k="outDur" min="0.1" max="3" step="0.1"><b class="num" data-show="outDur"></b></div>
       <div class="row2"><span>ずっと</span><select data-k="loopAnim">${options(LOOP_ANIMS)}</select></div>
-      <button class="del-text">このテキストを削除</button>`
+      </div>`
 
     // さわり始めたら「元に戻す」用に記録
     box.querySelectorAll('[data-k], [data-on]').forEach((el) => {
@@ -424,6 +461,8 @@ function drawTextPane() {
     })
     box.querySelector('.del-text').onclick = removeText
   }
+  box.querySelector('.tx-basic').classList.toggle('hidden', cur === 'anim')
+  box.querySelector('.tx-anim').classList.toggle('hidden', cur !== 'anim')
   fillTextForm(it)
 }
 
@@ -466,65 +505,126 @@ function keyHere(c) {
   return (c.keys || []).find((k) => Math.abs(k.t - t) < 0.02)
 }
 
+// 書き出したときのピクセルで、位置を表す（まん中が 0）
+function pxSize() {
+  return canvasSize(ratio, '1080')
+}
+
 function drawTfPane(c) {
   const tf = tfAt(c, insideOf(c))
+  const { W, H } = pxSize()
+  const show = { s: Math.round(tf.s * 100), x: Math.round((tf.x - 0.5) * W), y: Math.round((tf.y - 0.5) * H), r: Math.round(tf.r * 10) / 10 }
   $$('[data-tf]').forEach((el) => {
     if (!isFocused(el)) el.value = tf[el.dataset.tf]
   })
-  $$('[data-tfshow]').forEach((el) => {
-    const k = el.dataset.tfshow
-    el.textContent = k === 'r' ? Math.round(tf.r) + '°' : Math.round(tf[k] * 100) + '%'
+  $$('[data-tfn]').forEach((el) => {
+    if (!isFocused(el)) el.value = show[el.dataset.tfn]
+  })
+  const here = !!keyHere(c)
+  $$('#tfEdit .kf').forEach((b) => {
+    b.classList.toggle('on', here)
+    b.textContent = here ? '◆' : '◇'
   })
   const n = (c.keys || []).length
-  $('keyBtn').classList.toggle('on', !!keyHere(c))
-  $('keyBtn').title = keyHere(c) ? 'このキーフレームを消す' : '今の時間にキーフレームを付ける'
   $('keyInfo').textContent = n ? `キーフレーム ${n}個` : 'キーフレームなし'
 }
 
 function setupTfPane() {
   $('tfEdit').innerHTML = `
-    <div class="row2"><span>横の位置</span><input type="range" data-tf="x" min="-0.5" max="1.5" step="0.001"><b class="num" data-tfshow="x"></b></div>
-    <div class="row2"><span>たての位置</span><input type="range" data-tf="y" min="-0.5" max="1.5" step="0.001"><b class="num" data-tfshow="y"></b></div>
-    <div class="row2"><span>大きさ</span><input type="range" data-tf="s" min="0.1" max="5" step="0.01"><b class="num" data-tfshow="s"></b></div>
-    <div class="row2"><span>回転</span><input type="range" data-tf="r" min="-180" max="180" step="1"><b class="num" data-tfshow="r"></b></div>
+    <div class="prop"><span>スケール</span>
+      <div class="inputs"><input type="range" data-tf="s" min="0.1" max="5" step="0.01"><input type="number" data-tfn="s" step="1" style="width:64px">%</div>
+      <button class="kf" title="キーフレーム">◇</button></div>
+    <div class="prop"><span>位置</span>
+      <div class="inputs"><label>X<input type="number" data-tfn="x" step="1"></label><label>Y<input type="number" data-tfn="y" step="1"></label></div>
+      <button class="kf" title="キーフレーム">◇</button></div>
+    <div class="prop"><span>回転</span>
+      <div class="inputs"><input type="range" data-tf="r" min="-180" max="180" step="1"><input type="number" data-tfn="r" step="1" style="width:64px">°</div>
+      <button class="kf" title="キーフレーム">◇</button></div>
+    <div class="align">
+      <button data-al="left" title="左にそろえる">⇤</button>
+      <button data-al="hcenter" title="横のまん中">⇹</button>
+      <button data-al="right" title="右にそろえる">⇥</button>
+      <button data-al="top" title="上にそろえる">⤒</button>
+      <button data-al="vcenter" title="たてのまん中">⇕</button>
+      <button data-al="bottom" title="下にそろえる">⤓</button>
+    </div>
     <p class="dim small">プレビューで動画をドラッグして動かしたり、四すみの丸で大きさを変えたりもできるよ。</p>
     <div class="sub">キーフレーム（時間で動かす）</div>
     <div class="keys">
       <button id="keyPrev" title="前のキーフレームへ">◀</button>
-      <button id="keyBtn" class="diamond">◆</button>
       <button id="keyNext" title="次のキーフレームへ">▶</button>
       <span id="keyInfo" class="dim small"></span>
     </div>
-    <p class="dim small">◆で今の「位置・大きさ・回転」をおぼえるよ。2つ以上あると、そのあいだをなめらかに動く（ズームインとか）。</p>
+    <p class="dim small">◇ を押すと、今の「位置・大きさ・回転」をおぼえるよ（◆になる）。2つ以上あると、そのあいだをなめらかに動く（ズームインとか）。</p>
     <button id="tfReset" class="small">変形を元に戻す</button>`
 
-  $$('[data-tf]').forEach((el) => {
+  // 変えた値を反映
+  const apply = (change) => {
+    const c = pickedClip()
+    setTf(c, insideOf(c), change)
+    drawLayers()
+    drawOverlay()
+    drawTfPane(c)
+    drawTimeline()
+    saveSoon()
+  }
+  $$('[data-tf], [data-tfn]').forEach((el) => {
     el.addEventListener('pointerdown', () => save())
+    el.addEventListener('focus', () => save())
+  })
+  $$('[data-tf]').forEach((el) => {
+    el.addEventListener('input', () => apply({ [el.dataset.tf]: Number(el.value) }))
+  })
+  $$('[data-tfn]').forEach((el) => {
     el.addEventListener('input', () => {
-      const c = pickedClip()
-      setTf(c, insideOf(c), { [el.dataset.tf]: Number(el.value) })
-      drawLayers()
-      drawOverlay()
-      drawTfPane(c)
-      saveSoon()
+      const v = Number(el.value) || 0
+      const { W, H } = pxSize()
+      const k = el.dataset.tfn
+      if (k === 's') apply({ s: clamp(v / 100, 0.1, 5) })
+      if (k === 'x') apply({ x: 0.5 + v / W })
+      if (k === 'y') apply({ y: 0.5 + v / H })
+      if (k === 'r') apply({ r: v })
     })
   })
 
-  $('keyBtn').onclick = () => {
-    const c = pickedClip()
-    const t = insideOf(c)
-    save()
-    const here = keyHere(c)
-    if (here) {
-      c.tf = tfAt(c, t) // 消しても、今の見た目はそのまま
-      c.keys = c.keys.filter((k) => k !== here)
-    } else {
-      c.keys = c.keys || []
-      c.keys.push({ t, ...tfAt(c, t) })
-      c.keys.sort((a, b) => a.t - b.t)
+  // そろえる
+  $$('[data-al]').forEach((b) => {
+    b.onclick = () => {
+      const c = pickedClip()
+      const tf = tfAt(c, insideOf(c))
+      const { W, H } = pxSize()
+      const fit = fitSize(c.ratio || 16 / 9, W, H)
+      const hw = (fit.w * tf.s) / 2 / W // 動画の横はばの半分（0〜1で）
+      const hh = (fit.h * tf.s) / 2 / H
+      save()
+      const al = b.dataset.al
+      if (al === 'left') apply({ x: hw })
+      if (al === 'hcenter') apply({ x: 0.5 })
+      if (al === 'right') apply({ x: 1 - hw })
+      if (al === 'top') apply({ y: hh })
+      if (al === 'vcenter') apply({ y: 0.5 })
+      if (al === 'bottom') apply({ y: 1 - hh })
     }
-    changed()
-  }
+  })
+
+  // ◇（キーフレーム）
+  $$('#tfEdit .kf').forEach((b) => {
+    b.onclick = () => {
+      const c = pickedClip()
+      const t = insideOf(c)
+      save()
+      const here = keyHere(c)
+      if (here) {
+        c.tf = tfAt(c, t) // 消しても、今の見た目はそのまま
+        c.keys = c.keys.filter((k) => k !== here)
+      } else {
+        c.keys = c.keys || []
+        c.keys.push({ t, ...tfAt(c, t) })
+        c.keys.sort((a, b) => a.t - b.t)
+      }
+      changed()
+    }
+  })
 
   const jump = (dir) => {
     const c = pickedClip()
@@ -551,11 +651,10 @@ function drawTransPane(c) {
   const i = timeline.indexOf(c)
   const first = i === 0
   $('transNote').textContent = first
-    ? '最初のクリップの前にはつけられないよ。2つ目より後ろのクリップを選んでね（つなぎ目の＋ボタンからでもOK）'
+    ? '最初のクリップの前にはつけられないよ。2つ目より後ろのクリップを選んでね'
     : `「${timeline[i - 1].name}」→「${c.name}」のつなぎ目`
-  $('transList').classList.toggle('hidden', first)
   const type = c.trans ? c.trans.type : 'none'
-  $$('#transList .fx').forEach((el) => el.classList.toggle('on', el.dataset.v === type))
+  $('transName').textContent = 'いま：' + TRANSITIONS[type]
   const dur = c.trans ? c.trans.dur : 0.5
   if (!isFocused($('transDur'))) $('transDur').value = dur
   $('transDurText').textContent = dur.toFixed(1) + 's'
@@ -568,8 +667,11 @@ function setupTransPane() {
   $$('#transList .fx').forEach((el) => {
     el.onclick = () => {
       const c = pickedClip()
+      if (!c) return toast('先にタイムラインのクリップを選んでね')
+      if (timeline.indexOf(c) === 0) return toast('最初のクリップの前には付けられないよ。2つ目より後ろを選んでね')
       save()
       c.trans = el.dataset.v === 'none' ? null : { type: el.dataset.v, dur: c.trans ? c.trans.dur : 0.5 }
+      itab.clip = 'trans'
       changed()
     }
   })
@@ -578,6 +680,11 @@ function setupTransPane() {
     const c = pickedClip()
     if (!c.trans) c.trans = { type: 'fade', dur: 0.5 }
     c.trans.dur = Number($('transDur').value)
+    changed()
+  }
+  $('transRemove').onclick = () => {
+    save()
+    pickedClip().trans = null
     changed()
   }
   $('transAllBtn').onclick = () => {
@@ -594,13 +701,13 @@ function setupTransPane() {
 // ===== エフェクト =====
 
 function drawFxPane(c) {
-  $('fxBox').classList.toggle('hidden', !c)
-  if (!c) return
   const type = c.effect ? c.effect.type : 'none'
-  $$('#fxList .fx').forEach((el) => el.classList.toggle('on', el.dataset.v === type))
+  $('fxName').textContent = type === 'none' ? 'エフェクトなし' : 'いま：' + EFFECTS[type]
   const power = c.effect ? c.effect.power : 60
   if (!isFocused($('fxPower'))) $('fxPower').value = power
   $('fxPowerText').textContent = power
+  if (!isFocused($('clipBlur'))) $('clipBlur').value = c.blur || 0
+  $('clipBlurText').textContent = c.blur || 0
 }
 
 function setupFxPane() {
@@ -610,8 +717,10 @@ function setupFxPane() {
   $$('#fxList .fx').forEach((el) => {
     el.onclick = () => {
       const c = pickedClip()
+      if (!c) return toast('先にタイムラインのクリップを選んでね')
       save()
       c.effect = el.dataset.v === 'none' ? null : { type: el.dataset.v, power: c.effect ? c.effect.power : 60 }
+      itab.clip = 'effect'
       changed()
     }
   })
@@ -623,6 +732,11 @@ function setupFxPane() {
     $('fxPowerText').textContent = c.effect.power
     drawLayers()
     saveSoon()
+  }
+  $('fxRemove').onclick = () => {
+    save()
+    pickedClip().effect = null
+    changed()
   }
 }
 
@@ -741,22 +855,22 @@ function setupPanel() {
   setupCanvasPane()
 
   // 左はしのアイコン：押したら開く、もう一回押したら閉じる
-  document.querySelectorAll('#rail button[data-tool]').forEach((b) => {
+  // 左のタブ
+  $$('#tabs button[data-tool]').forEach((b) => {
     b.onclick = () => {
-      if (popups.tools) {
-        // 道具が別ウィンドウのときは、そっちを切りかえて前に出す
-        tool = b.dataset.tool
-        drawerOpen = true
-        popups.tools.focus()
-      } else if (drawerOpen && tool === b.dataset.tool) {
-        drawerOpen = false
-      } else {
-        tool = b.dataset.tool
-        drawerOpen = true
-      }
+      tool = b.dataset.tool
       drawPanel()
     }
   })
+
+  // プレーヤーの下の比率
+  $('ratioSel').innerHTML = Object.entries(RATIOS).map(([k, r]) => `<option value="${k}">比率 ${k}</option>`).join('')
+  $('ratioSel').onchange = () => {
+    save()
+    ratio = $('ratioSel').value
+    applyRatio()
+    changed()
+  }
 
   // テキストのスタイル見本
   for (const [name, st] of Object.entries(TEXT_STYLES)) {

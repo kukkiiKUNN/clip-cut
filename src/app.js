@@ -34,6 +34,9 @@ let ratio = '16:9'   // 動画の比率
 let bg = { type: 'black', color: '#000000' } // 背景
 let highlights = []  // ハイライト { t, level }
 let snapOn = true    // スナップ（ピタッとくっつく）
+// 段ごとの「かくす・ミュート・ロック」
+const TRACKS0 = { text: { hide: false, lock: false }, video: { hide: false, mute: false, lock: false }, audio: { mute: false, lock: false } }
+let tracks = JSON.parse(JSON.stringify(TRACKS0))
 
 const FRAME = 1 / 60 // 1コマ
 
@@ -240,6 +243,7 @@ function restore(text) {
 function applyRatio() {
   const r = RATIOS[ratio] || RATIOS['16:9']
   $('frame').style.setProperty('--ar', r.w / r.h)
+  $('ratioSel').value = ratio
 }
 
 function save() {
@@ -436,7 +440,7 @@ async function showFrame() {
 // 速さと音量（u = クリップのどのへんか 0〜1）
 function setSound(P, c, u) {
   P.video.playbackRate = clamp(speedAt(c, u), 0.0625, 16)
-  P.video.volume = clamp(volumeAt(c, u), 0, 1)
+  P.video.volume = tracks.video.mute ? 0 : clamp(volumeAt(c, u), 0, 1)
 }
 
 // プレイヤーが、クリップのどのへんを再生してるか（0〜1）
@@ -535,6 +539,7 @@ function drawLayers() {
     L.style.transform = ''
     L.style.clipPath = ''
     L.style.display = P.on && P.clip ? '' : 'none'
+    P.video.style.visibility = tracks.video.hide ? 'hidden' : ''
     if (!P.on || !P.clip) continue
     const inside = P === main ? now - startOf(current) : now - startOf(current - 1)
     styleLayer(P, inside, FW, FH)
@@ -630,7 +635,7 @@ function syncAudios() {
     }
     const local = now - a.start
     const len = a.to - a.from
-    if (playing && local >= 0 && local < len) {
+    if (playing && !tracks.audio.mute && local >= 0 && local < len) {
       const want = a.from + local
       if (Math.abs(el.currentTime - want) > 0.25) el.currentTime = want
       let vol = a.volume === undefined ? 1 : a.volume
@@ -717,6 +722,10 @@ function drawTimeline() {
   drawTextTrack()
   drawAudioTrack()
   drawHighlights()
+  $('ttrack').classList.toggle('locked', tracks.text.lock)
+  $('track').classList.toggle('locked', tracks.video.lock)
+  $('atrack').classList.toggle('locked', tracks.audio.lock)
+  drawHeads()
 
   $('splitBtn').disabled = !timeline.length
   $('deleteBtn').disabled = picked === null && pickedText === null && pickedAudio === null
@@ -746,6 +755,40 @@ function drawTextTrack() {
     box.appendChild(el)
   }
   box.style.height = Math.max(1, ends.length) * 28 + 'px'
+}
+
+// 段の左はし（ロック・表示・ミュート）
+function drawHeads() {
+  const box = $('heads')
+  const scroll = $('scroll')
+  const rows = [
+    ['text', 'ttrack', 'T', ['lock', 'hide']],
+    ['video', 'track', '▶', ['lock', 'hide', 'mute']],
+    ['audio', 'atrack', '♪', ['lock', 'mute']]
+  ]
+  const icon = { lock: ['🔓', '🔒'], hide: ['👁', '🙈'], mute: ['🔊', '🔇'] }
+  const name = { lock: 'ロック', hide: '表示', mute: '音' }
+  box.innerHTML = ''
+  for (const [key, id, mark, btns] of rows) {
+    const row = $(id)
+    const head = document.createElement('div')
+    head.className = 'head'
+    head.style.top = row.offsetTop - scroll.scrollTop + 'px'
+    head.style.height = row.offsetHeight + 'px'
+    head.innerHTML = `<i>${mark}</i>` + btns.map((b) => `<button data-b="${b}" class="${tracks[key][b] ? 'off' : ''}" title="${name[b]}">${icon[b][tracks[key][b] ? 1 : 0]}</button>`).join('')
+    head.querySelectorAll('button').forEach((b) => {
+      b.onclick = () => {
+        tracks[key][b.dataset.b] = !tracks[key][b.dataset.b]
+        drawTimeline()
+        drawLayers()
+        drawOverlay()
+        syncAudios()
+        if (!playing) showFrame()
+        saveSoon()
+      }
+    })
+    box.appendChild(head)
+  }
 }
 
 // BGM・効果音の段
@@ -839,7 +882,7 @@ function drawRuler(width) {
 
 function drawPlayhead() {
   $('playhead').style.left = now * zoom + 'px'
-  $('timeText').textContent = `${fmt(now)} / ${fmt(totalTime())}`
+  $('timeText').innerHTML = `<b>${fmt(now)}</b> / ${fmt(totalTime())}`
   drawPanelHead()
   drawOverlay()
 }
@@ -879,7 +922,7 @@ function drawOverlay() {
   }
 
   for (const item of texts) {
-    item.box = drawText(ctx, item, now - item.start, W, H)
+    item.box = tracks.text.hide ? null : drawText(ctx, item, now - item.start, W, H)
     // 選んでるテキストは点線で囲む
     if (item.box && item.id === pickedText) {
       const b = item.box
@@ -929,7 +972,7 @@ $('overlay').addEventListener('pointerdown', (e) => {
   const y = (e.clientY - r.top) * scale
 
   // 文字（上にあるものから順にさがす）
-  const hit = [...texts].reverse().find((t) => t.box && x > t.box.x - 10 && x < t.box.x + t.box.w + 10 && y > t.box.y - 10 && y < t.box.y + t.box.h + 10)
+  const hit = tracks.text.lock ? null : [...texts].reverse().find((t) => t.box && x > t.box.x - 10 && x < t.box.x + t.box.w + 10 && y > t.box.y - 10 && y < t.box.y + t.box.h + 10)
   if (hit) {
     pause()
     save()
@@ -944,7 +987,7 @@ $('overlay').addEventListener('pointerdown', (e) => {
   }
 
   // 選んでる動画（四すみの丸なら大きさ、中なら場所）
-  const box = pickedBox(canvas.width, canvas.height)
+  const box = tracks.video.lock ? null : pickedBox(canvas.width, canvas.height)
   if (box) {
     const a = (-box.r * Math.PI) / 180
     const lx = (x - box.cx) * Math.cos(a) - (y - box.cy) * Math.sin(a) // 回転をもどした座標
@@ -1105,8 +1148,8 @@ $('inner').addEventListener('mousedown', (e) => {
     picked = timeline[Number(markEl.dataset.index)].id
     pickedText = null
     pickedAudio = null
+    itab.clip = 'trans'
     tool = 'trans'
-    drawerOpen = true
     drawTimeline()
     drawPanel()
     return
@@ -1386,6 +1429,9 @@ $('deleteBtn').onclick = remove
 $('undoBtn').onclick = undo
 $('redoBtn').onclick = redo
 $('fitBtn').onclick = fitZoom
+$('zoomIn').onclick = () => zoomTo(zoom * 1.25)
+$('zoomOut').onclick = () => zoomTo(zoom / 1.25)
+$('scroll').addEventListener('scroll', () => drawHeads())
 $('snapBtn').onclick = () => {
   snapOn = !snapOn
   $('snapBtn').classList.toggle('on', snapOn)
@@ -1447,12 +1493,14 @@ $('goBtn').onclick = async () => {
     ratio,
     bg,
     total: totalTime(),
-    audios: audios.map((a) => ({ path: a.path, from: a.from, to: a.to, start: a.start, volume: a.volume, fadeIn: a.fadeIn, fadeOut: a.fadeOut }))
+    hideVideo: tracks.video.hide,
+    muteVideo: tracks.video.mute,
+    audios: tracks.audio.mute ? [] : audios.map((a) => ({ path: a.path, from: a.from, to: a.to, start: a.start, volume: a.volume, fadeIn: a.fadeIn, fadeOut: a.fadeOut }))
   }
 
   $('bar').classList.remove('hidden')
   $('exportMsg').textContent = '文字を準備中…'
-  options.texts = await makeTextLayers(options.size, options.fps)
+  options.texts = tracks.text.hide ? [] : await makeTextLayers(options.size, options.fps)
   $('exportMsg').textContent = ''
   const result = await window.api.exportVideo(clips, options)
 
@@ -1800,7 +1848,7 @@ function previewMoved() {
 // 道具を出し入れしたとき
 function toolsMoved() {
   $('popTools').classList.toggle('on', !!popups.tools)
-  $('popTools').querySelector('span').textContent = popups.tools ? 'もどす' : '切り離す'
+  $('popTools').textContent = popups.tools ? '⤓' : '⧉'
   drawPanel()
 }
 
@@ -1860,6 +1908,7 @@ function projectData() {
     ratio,
     bg,
     highlights,
+    tracks,
     zoom,
     blur: allBlur,
     size: $('sizeSel').value,
@@ -1917,7 +1966,7 @@ async function openProject(p) {
   pickedAudio = null
   applyRatio()
   tool = 'media'
-  drawerOpen = true
+  tracks = JSON.parse(JSON.stringify(p.tracks || TRACKS0))
   zoom = p.zoom || 40
   allBlur = p.blur || 0
   $('zoom').value = zoom

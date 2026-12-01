@@ -117,9 +117,12 @@ function audioSpeed(c, i) {
 
 // ===== 1つのクリップの映像 =====
 // 背景（黒・ぼかし・色）の上に、変形した動画をのせて、エフェクトをかける
-function clipVideo(c, i, W, H, fps, bg) {
+function clipVideo(c, i, W, H, fps, bg, hide) {
   const len = num(curve.clipLength(c))
   let f = ''
+
+  // 映像の段が「かくす」になってるときは、黒い画面だけ
+  if (hide) return `color=c=black:s=${W}x${H}:r=${fps}:d=${len},format=yuv420p,settb=AVTB[v${i}];`
 
   // 速度・コマ数・クリップごとのブラー
   let src = `[${i}:v]setpts=PTS-STARTPTS`
@@ -191,8 +194,8 @@ function makeArgs(clips, sounds, options, savePath, encoder) {
 
   let filter = ''
   clips.forEach((c, i) => {
-    filter += clipVideo(c, i, W, H, fps, bg)
-    filter += clipAudio(c, i, sounds[i])
+    filter += clipVideo(c, i, W, H, fps, bg, options.hideVideo)
+    filter += clipAudio(c, i, sounds[i] && !options.muteVideo)
   })
 
   // クリップをつなぐ（トランジションがあれば重ねる、なければそのまま）
