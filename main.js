@@ -7,6 +7,8 @@ const fs = require('fs')
 const exporter = require('./exporter')
 const projects = require('./projects')
 const thumbs = require('./thumbs')
+const preview = require('./preview')
+const os = require('os')
 const updater = require('./updater')
 
 let win = null
@@ -99,6 +101,29 @@ ipcMain.on('save-project-now', (event, data) => {
 
 // タイムライン用の静止画
 ipcMain.handle('make-thumbs', (event, file, length) => thumbs.make(file, length))
+
+// モーションブラーのプレビュー用動画
+ipcMain.handle('make-blur-preview', (event, job) => preview.make(job))
+
+// テキストの画像を保存して、ffmpeg用のリストを作る
+// frames = [{ png: 画像データ, dur: 何秒出すか }]
+const textFolder = path.join(os.tmpdir(), 'clipcut-text-' + process.pid)
+ipcMain.handle('clear-text-layers', () => fs.rmSync(textFolder, { recursive: true, force: true }))
+ipcMain.handle('save-text-layer', (event, index, frames) => {
+  const dir = path.join(textFolder, String(index))
+  fs.mkdirSync(dir, { recursive: true })
+  let list = 'ffconcat version 1.0\n'
+  frames.forEach((f, i) => {
+    const name = String(i).padStart(5, '0') + '.png'
+    fs.writeFileSync(path.join(dir, name), Buffer.from(f.png))
+    list += `file '${name}'\nduration ${f.dur.toFixed(6)}\n`
+  })
+  // 最後の1枚はもう一回書かないと、時間が反映されない（ffmpegのくせ）
+  list += `file '${String(frames.length - 1).padStart(5, '0')}.png'\n`
+  const listFile = path.join(dir, 'list.txt')
+  fs.writeFileSync(listFile, list)
+  return listFile
+})
 
 // 見つからない動画ファイルを探す
 ipcMain.handle('missing-files', (event, paths) => paths.filter((p) => !fs.existsSync(p)))

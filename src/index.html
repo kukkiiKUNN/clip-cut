@@ -13,14 +13,15 @@
   <header id="top">
     <div class="logo home-only">Clip<span>Cut</span></div>
     <button id="backBtn" class="small editor-only" title="プロジェクト一覧に戻る">‹ 一覧</button>
+    <div class="grow"></div>
     <button id="nameBtn" class="editor-only" title="クリックで名前を変える"></button>
     <span id="saveText" class="dim editor-only"></span>
+    <div class="grow"></div>
     <div id="version" class="dim"></div>
     <div id="updateBar" class="update hidden">
       <span id="updateText"></span>
       <button id="updateBtn" class="small">アップデート</button>
     </div>
-    <div class="grow"></div>
     <button id="exportBtn" class="main-btn editor-only">書き出し</button>
   </header>
 
@@ -43,98 +44,128 @@
 
   <!-- 編集画面 -->
   <div id="editor" class="editor-only">
-  <main>
-    <!-- 左：素材 -->
-    <aside id="library">
-      <div class="side-head">
-        <h2>素材</h2>
-        <button id="openBtn" class="small">＋ 読み込む</button>
-      </div>
-      <div id="libList"></div>
-      <div id="libEmpty" class="empty">
-        <div class="big">🎮</div>
-        動画をここにドラッグ<br>または「＋ 読み込む」
-      </div>
-    </aside>
+    <main id="main">
 
-    <!-- 真ん中：プレビュー -->
-    <section id="stage">
-      <div id="screen">
-        <video id="player"></video>
-        <div id="noClip" class="empty">素材をタイムラインに入れるとここに映るよ<br><span class="dim">（ダブルクリック or ドラッグ）</span></div>
+      <!-- 左はし：道具のアイコン -->
+      <nav id="rail">
+        <button data-tool="media" title="メディア（動画を読み込む）">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z" class="fill"/></svg>
+          <span>メディア</span>
+        </button>
+        <button data-tool="text" title="テキスト（文字を入れる）">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8h8M12 8v9"/></svg>
+          <span>テキスト</span>
+        </button>
+        <div class="rail-line"></div>
+        <button data-tool="speed" title="速度">
+          <svg viewBox="0 0 24 24"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/><circle cx="12" cy="16" r="1.3" class="fill"/></svg>
+          <span>速度</span>
+        </button>
+        <button data-tool="volume" title="音量">
+          <svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+          <span>音量</span>
+        </button>
+        <button data-tool="effect" title="エフェクト（モーションブラー）">
+          <svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/></svg>
+          <span>エフェクト</span>
+        </button>
+      </nav>
+
+      <!-- 引き出し -->
+      <aside id="drawer">
+        <!-- メディア -->
+        <section class="pane" data-pane="media">
+          <div class="pane-head">
+            <h2>メディア</h2>
+            <button id="openBtn" class="small">＋ 読み込む</button>
+          </div>
+          <div id="libList"></div>
+          <div id="libEmpty" class="empty">
+            <div class="big">🎮</div>
+            動画をここにドラッグ<br>または「＋ 読み込む」
+          </div>
+        </section>
+
+        <!-- テキスト -->
+        <section class="pane" data-pane="text">
+          <div class="pane-head"><h2>テキスト</h2></div>
+          <button id="addTextBtn" class="big-btn">＋ テキストを追加</button>
+          <p class="dim small">スタイル（選んでるテキストに使う／なければ新しく追加）</p>
+          <div id="styleList" class="style-grid"></div>
+          <div id="textEdit"></div>
+        </section>
+
+        <!-- 速度 -->
+        <section class="pane" data-pane="speed">
+          <div class="pane-head"><h2>速度</h2><span class="clip-name dim"></span></div>
+          <div id="tab-speed"></div>
+        </section>
+
+        <!-- 音量 -->
+        <section class="pane" data-pane="volume">
+          <div class="pane-head"><h2>音量</h2><span class="clip-name dim"></span></div>
+          <div id="tab-volume"></div>
+        </section>
+
+        <!-- エフェクト -->
+        <section class="pane" data-pane="effect">
+          <div class="pane-head"><h2>エフェクト</h2><span class="clip-name dim"></span></div>
+          <div id="clipBlurBox" class="group">
+            <div class="label-row"><span>モーションブラー（このクリップ）</span><b id="clipBlurText">0</b></div>
+            <input type="range" id="clipBlur" min="0" max="100" value="0">
+          </div>
+          <div class="group">
+            <div class="label-row"><span>モーションブラー（動画全体）</span><b id="allBlurText">0</b></div>
+            <input type="range" id="allBlur" min="0" max="100" value="0">
+          </div>
+          <p class="dim small">動きのある場面がなめらかにブレるよ。かけると左下でくるくるが回って、終わるとプレビューに出るよ。</p>
+        </section>
+
+        <!-- クリップを選んでないとき -->
+        <div id="needClip" class="empty">
+          <div class="big">👆</div>
+          タイムラインのクリップを<br>クリックして選んでね
+        </div>
+      </aside>
+
+      <!-- プレビュー -->
+      <section id="stage">
+        <div id="screen">
+          <div id="frame">
+            <video id="player"></video>
+            <canvas id="overlay"></canvas>
+          </div>
+          <div id="noClip" class="empty">素材をタイムラインに入れるとここに映るよ<br><span class="dim">（ダブルクリック or ドラッグ）</span></div>
+          <div id="busy" class="hidden"><i class="spin"></i><span>モーションブラー適用中</span></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 下：タイムライン -->
+    <section id="timeline">
+      <div id="tools">
+        <button id="splitBtn" class="icon-btn" title="再生位置で分割（S）">✂</button>
+        <button id="deleteBtn" class="icon-btn" title="選んだものを削除（Delete）">🗑</button>
+        <div class="sep"></div>
+        <button id="undoBtn" class="icon-btn" title="元に戻す（⌘Z）">↶</button>
+        <button id="redoBtn" class="icon-btn" title="やり直す（⇧⌘Z）">↷</button>
+        <div class="grow"></div>
+        <button id="playBtn" class="play" title="再生 / 停止（スペース）">▶</button>
+        <div id="timeText">0:00.00 / 0:00.00</div>
+        <div class="grow"></div>
+        <input id="zoom" type="range" min="2" max="300" value="40" title="ズーム">
+        <button id="fitBtn" class="small" title="全体を表示">全体</button>
+      </div>
+      <div id="scroll">
+        <div id="inner">
+          <div id="ruler"></div>
+          <div id="ttrack"></div>
+          <div id="track"></div>
+          <div id="dropLine" class="hidden"></div>
+          <div id="playhead"></div>
+        </div>
       </div>
     </section>
-
-    <!-- 右：設定パネル -->
-    <aside id="panel">
-      <div id="allBox">
-        <h2>動画全体</h2>
-        <div class="group">
-          <div class="label-row"><span>モーションブラー</span><b id="allBlurText">0</b></div>
-          <input type="range" id="allBlur" min="0" max="100" value="0">
-          <p class="dim small">※プレビューには出ないよ。書き出しでかかる</p>
-        </div>
-        <p class="dim hint">タイムラインのクリップをクリックすると、そのクリップの<br>速度・音量・エフェクトを変えられるよ</p>
-      </div>
-
-      <div id="clipBox" class="hidden">
-        <h2 id="clipTitle"></h2>
-        <div class="tabs">
-          <button data-tab="speed">速度</button>
-          <button data-tab="volume">音量</button>
-          <button data-tab="effect">エフェクト</button>
-        </div>
-        <div class="tab" id="tab-speed"></div>
-        <div class="tab" id="tab-volume"></div>
-        <div class="tab" id="tab-effect">
-          <div class="group">
-            <div class="label-row"><span>モーションブラー</span><b id="clipBlurText">0</b></div>
-            <input type="range" id="clipBlur" min="0" max="100" value="0">
-            <p class="dim small">動きのある場面がなめらかにブレるよ。<br>※プレビューには出ないよ。書き出しでかかる</p>
-          </div>
-        </div>
-      </div>
-    </aside>
-  </main>
-
-  <!-- 下：タイムライン -->
-  <section id="timeline">
-    <div id="tools">
-      <button id="playBtn" class="icon" title="再生 / 停止（スペース）">▶</button>
-      <div id="timeText">0:00.00 / 0:00.00</div>
-      <div class="sep"></div>
-      <button id="splitBtn" title="再生位置で分割（S）">✂ 分割</button>
-      <button id="deleteBtn" title="選んだクリップを削除（Delete）">🗑 削除</button>
-      <div class="sep"></div>
-      <button id="undoBtn" class="icon" title="元に戻す（⌘Z）">↶</button>
-      <button id="redoBtn" class="icon" title="やり直す（⇧⌘Z）">↷</button>
-      <div class="grow"></div>
-      <span class="dim">ズーム</span>
-      <input id="zoom" type="range" min="2" max="300" value="40">
-      <button id="fitBtn" class="small" title="全体を表示">全体</button>
-    </div>
-    <div id="scroll">
-      <div id="inner">
-        <div id="ruler"></div>
-        <div id="track"></div>
-        <div id="dropLine" class="hidden"></div>
-        <div id="playhead"></div>
-      </div>
-    </div>
-  </section>
-  </div>
-
-  <!-- 名前入力・確認の小さい画面 -->
-  <div id="askBox" class="modal hidden">
-    <div class="card">
-      <h2 id="askTitle"></h2>
-      <div id="askText" class="dim"></div>
-      <input id="askInput" type="text" spellcheck="false">
-      <div class="row">
-        <button id="askNo">キャンセル</button>
-        <button id="askYes" class="main-btn">OK</button>
-      </div>
-    </div>
   </div>
 
   <!-- 書き出しの画面 -->
@@ -165,10 +196,24 @@
     </div>
   </div>
 
+  <!-- 名前入力・確認の小さい画面 -->
+  <div id="askBox" class="modal hidden">
+    <div class="card">
+      <h2 id="askTitle"></h2>
+      <div id="askText" class="dim"></div>
+      <input id="askInput" type="text" spellcheck="false">
+      <div class="row">
+        <button id="askNo">キャンセル</button>
+        <button id="askYes" class="main-btn">OK</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="hidden"></div>
 
   <script src="curve.js"></script>
-  <script src="panel.js"></script>
+  <script src="text.js"></script>
+  <script src="drawer.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

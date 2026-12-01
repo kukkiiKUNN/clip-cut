@@ -1,10 +1,12 @@
-// ===== 右のパネル（速度・音量・エフェクト）=====
-// timeline, picked などは app.js のものを使う
+// ===== 左の引き出し（メディア・テキスト・速度・音量・エフェクト）=====
+// timeline, texts, picked などは app.js のものを使う
 
-let tab = 'speed'                          // 今開いているタブ
+let tool = 'media'                         // 今開いている道具
+let drawerOpen = true                      // 引き出しが開いてる？
 let pickedPoint = { speed: 0, volume: 0 }  // カーブで選んでいる点の番号
 let dragPoint = null                       // ドラッグ中の点
 let allBlur = 0                            // 動画全体のモーションブラー
+let editingId = null                       // 今フォームに出しているテキストのid
 
 // 速度と音量の設定（ほとんど同じ作りなので、まとめて書く）
 const KINDS = {
@@ -256,20 +258,29 @@ function drawCurve(kind, c) {
   svg.innerHTML = html
 }
 
-// ===== パネルを今の状態に合わせる =====
+// ===== 引き出しを今の状態に合わせる =====
 
 function drawPanel() {
-  const c = pickedClip()
-  $('allBox').classList.toggle('hidden', !!c)
-  $('clipBox').classList.toggle('hidden', !c)
+  document.querySelectorAll('#rail button').forEach((b) => b.classList.toggle('on', drawerOpen && b.dataset.tool === tool))
+  $('main').classList.toggle('closed', !drawerOpen)
 
+  const c = pickedClip()
+  const needClip = (tool === 'speed' || tool === 'volume') && !c
+  document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== tool || needClip))
+  $('needClip').classList.toggle('hidden', !needClip)
+  document.querySelectorAll('.clip-name').forEach((el) => (el.textContent = c ? c.name : ''))
+
+  // エフェクト
+  $('clipBlurBox').classList.toggle('hidden', !c)
   $('allBlur').value = allBlur
   $('allBlurText').textContent = allBlur
-  if (!c) return
+  if (c) {
+    $('clipBlur').value = c.blur || 0
+    $('clipBlurText').textContent = c.blur || 0
+  }
 
-  $('clipTitle').textContent = c.name
-  document.querySelectorAll('#panel .tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab))
-  for (const name of ['speed', 'volume', 'effect']) $('tab-' + name).classList.toggle('hidden', name !== tab)
+  if (tool === 'text') drawTextPane()
+  if (!c) return
 
   for (const kind of ['speed', 'volume']) {
     const k = KINDS[kind]
@@ -284,7 +295,6 @@ function drawPanel() {
     if (document.activeElement !== box.querySelector('.slider')) {
       box.querySelector('.slider').value = Math.round(toRate(kind, v) * 1000)
     }
-
     if (isCurve) {
       const pts = c[k.curveKey]
       pickedPoint[kind] = clamp(pickedPoint[kind], 0, pts.length - 1)
@@ -292,19 +302,135 @@ function drawPanel() {
       drawCurve(kind, c)
     }
   }
-
   $('tab-speed').querySelector('.info').textContent = `長さ ${fmt(lenOf(c))}（元の長さ ${fmt(c.end - c.start)}）`
   $('tab-volume').querySelector('.info').textContent = '※100%より大きい音はプレビューでは100%で鳴るよ（書き出しではちゃんと大きくなる）'
-
-  $('clipBlur').value = c.blur || 0
-  $('clipBlurText').textContent = c.blur || 0
 }
 
 // 再生中にグラフの赤い線だけ動かす
 function drawPanelHead() {
   const c = pickedClip()
-  if (!c || tab === 'effect') return
-  if (c[KINDS[tab].curveKey] && !dragPoint) drawCurve(tab, c)
+  if (!c || !drawerOpen || (tool !== 'speed' && tool !== 'volume')) return
+  if (c[KINDS[tool].curveKey] && !dragPoint) drawCurve(tool, c)
+}
+
+// クリップを選んだとき：引き出しをクリップの設定にする
+function focusClip() {
+  pickedText = null
+  if (tool !== 'speed' && tool !== 'volume' && tool !== 'effect') tool = 'speed'
+  drawerOpen = true
+}
+
+// テキストを選んだとき：引き出しをテキストにする
+function focusText() {
+  picked = null
+  tool = 'text'
+  drawerOpen = true
+}
+
+// ===== テキストの引き出し =====
+
+function pickedTextItem() {
+  return texts.find((t) => t.id === pickedText) || null
+}
+
+function addText(style) {
+  const start = clamp(now, 0, Math.max(0, totalTime() - 0.5))
+  const item = newText(nextId++, start)
+  if (style) Object.assign(item, style)
+  texts.push(item)
+  pickedText = item.id
+  focusText()
+}
+
+const options = (list) => Object.entries(list).map(([v, name]) => `<option value="${v}">${name}</option>`).join('')
+
+function drawTextPane() {
+  const box = $('textEdit')
+  const it = pickedTextItem()
+  if (!it) {
+    editingId = null
+    box.innerHTML = '<p class="dim small">タイムラインのテキスト（紫の段）をクリックすると、ここで編集できるよ。プレビューの文字はドラッグで動かせるよ。</p>'
+    return
+  }
+  if (it.id !== editingId) {
+    editingId = it.id
+    box.innerHTML = `
+      <textarea data-k="text" rows="2" placeholder="文字を入力"></textarea>
+      <div class="sub">文字</div>
+      <div class="row2"><span>フォント</span><select data-k="font">${Object.keys(FONTS).map((f) => `<option>${f}</option>`).join('')}</select></div>
+      <div class="row2"><span>大きさ</span><input type="range" data-k="size" min="20" max="300"><b class="num" data-show="size"></b></div>
+      <div class="row2"><span>色</span><input type="color" data-k="color"><label class="dim"><input type="checkbox" data-k="bold"> 太字</label></div>
+      <div class="row2"><span>ふち</span><input type="range" data-k="stroke" min="0" max="20"><input type="color" data-k="strokeColor"></div>
+      <div class="row2"><span>光る</span><input type="checkbox" data-on="glow"><input type="color" data-k="glow"></div>
+      <div class="row2"><span>背景</span><input type="checkbox" data-on="bg"><input type="color" data-k="bg"></div>
+      <div class="sub">タイミング（秒）</div>
+      <div class="row2"><span>出る時間</span><input type="number" data-k="start" min="0" step="0.1"></div>
+      <div class="row2"><span>長さ</span><input type="number" data-k="length" min="0.2" step="0.1"></div>
+      <div class="sub">アニメーション</div>
+      <div class="row2"><span>出るとき</span><select data-k="inAnim">${options(IN_ANIMS)}</select></div>
+      <div class="row2"><span>└ 秒数</span><input type="range" data-k="inDur" min="0.1" max="3" step="0.1"><b class="num" data-show="inDur"></b></div>
+      <div class="row2"><span>消えるとき</span><select data-k="outAnim">${options(OUT_ANIMS)}</select></div>
+      <div class="row2"><span>└ 秒数</span><input type="range" data-k="outDur" min="0.1" max="3" step="0.1"><b class="num" data-show="outDur"></b></div>
+      <div class="row2"><span>ずっと</span><select data-k="loopAnim">${options(LOOP_ANIMS)}</select></div>
+      <button class="del-text">このテキストを削除</button>`
+
+    // さわり始めたら「元に戻す」用に記録
+    box.querySelectorAll('[data-k], [data-on]').forEach((el) => {
+      el.addEventListener('focus', () => save())
+      el.addEventListener('pointerdown', () => save())
+    })
+
+    // 値が変わったら反映
+    box.querySelectorAll('[data-k]').forEach((el) => {
+      el.addEventListener('input', () => {
+        const item = pickedTextItem()
+        const k = el.dataset.k
+        let v = el.type === 'checkbox' ? el.checked : el.value
+        if (el.type === 'range' || el.type === 'number') v = Number(v) || 0
+        if (k === 'start') v = Math.max(0, v)
+        if (k === 'length') v = Math.max(0.2, v)
+        item[k] = v
+        // 光る・背景は、色を選んだら自動でオンにする
+        if (k === 'glow' || k === 'bg') box.querySelector(`[data-on="${k}"]`).checked = true
+        changed()
+      })
+    })
+    box.querySelectorAll('[data-on]').forEach((el) => {
+      el.addEventListener('input', () => {
+        const k = el.dataset.on
+        pickedTextItem()[k] = el.checked ? box.querySelector(`[data-k="${k}"]`).value : ''
+        changed()
+      })
+    })
+    box.querySelector('.del-text').onclick = removeText
+  }
+  fillTextForm(it)
+}
+
+// フォームに今の値を入れる（さわってる最中のところはそのまま）
+function fillTextForm(it) {
+  const box = $('textEdit')
+  box.querySelectorAll('[data-k]').forEach((el) => {
+    if (el === document.activeElement) return
+    const k = el.dataset.k
+    if (el.type === 'checkbox') el.checked = !!it[k]
+    else if (el.type === 'color') el.value = it[k] || (k === 'glow' ? '#00e5ff' : '#000000')
+    else if (el.type === 'number') el.value = Number(it[k]).toFixed(1)
+    else el.value = it[k]
+  })
+  box.querySelectorAll('[data-on]').forEach((el) => (el.checked = !!it[el.dataset.on]))
+  box.querySelectorAll('[data-show]').forEach((el) => {
+    const v = it[el.dataset.show]
+    el.textContent = el.dataset.show === 'size' ? v : Number(v).toFixed(1) + 's'
+  })
+}
+
+function removeText() {
+  if (!pickedTextItem()) return
+  save()
+  texts = texts.filter((t) => t.id !== pickedText)
+  pickedText = null
+  changed()
 }
 
 // ===== はじめに1回だけ =====
@@ -313,23 +439,56 @@ function setupPanel() {
   buildKind('speed')
   buildKind('volume')
 
-  document.querySelectorAll('#panel .tabs button').forEach((b) => {
+  // 左はしのアイコン：押したら開く、もう一回押したら閉じる
+  document.querySelectorAll('#rail button').forEach((b) => {
     b.onclick = () => {
-      tab = b.dataset.tab
+      if (drawerOpen && tool === b.dataset.tool) drawerOpen = false
+      else {
+        tool = b.dataset.tool
+        drawerOpen = true
+      }
       drawPanel()
     }
   })
 
+  // テキストのスタイル見本
+  for (const [name, st] of Object.entries(TEXT_STYLES)) {
+    const b = document.createElement('button')
+    b.textContent = 'Aa'
+    b.title = name
+    b.style.color = st.color
+    b.style.fontFamily = FONTS[st.font]
+    if (st.stroke) b.style.webkitTextStroke = `1px ${st.strokeColor}`
+    if (st.glow) b.style.textShadow = `0 0 8px ${st.glow}`
+    if (st.bg) b.style.background = st.bg
+    b.onclick = () => {
+      save()
+      const it = pickedTextItem()
+      if (it) Object.assign(it, st)
+      else addText(st)
+      changed()
+    }
+    $('styleList').appendChild(b)
+  }
+  $('addTextBtn').onclick = () => {
+    save()
+    addText()
+    changed()
+  }
+
+  // モーションブラー
   $('clipBlur').addEventListener('pointerdown', () => save())
   $('clipBlur').oninput = () => {
     pickedClip().blur = Number($('clipBlur').value)
+    $('clipBlurText').textContent = $('clipBlur').value
     drawTimeline()
+    blurChanged()
     saveSoon()
   }
-
   $('allBlur').oninput = () => {
     allBlur = Number($('allBlur').value)
-    drawPanel()
+    $('allBlurText').textContent = allBlur
+    blurChanged()
     saveSoon()
   }
 }

@@ -18,6 +18,12 @@ let exporting = false
 let project = null   // 開いているプロジェクト
 let saveTimer = null
 let thumbs = {}      // 動画ごとの静止画 { dir, step, count }
+let texts = []       // テキスト { id, text, start, length, x, y, size, color… }
+let pickedText = null // 選んでいるテキストのid
+let proxies = {}     // ブラー付きプレビュー動画 { 'making' か ファイルの場所 }
+let waiting = {}     // これから作るブラー付きプレビュー
+let proxyTimer = null
+let media = { url: '', offset: 0 } // 今プレイヤーに入っている動画
 
 const FRAME = 1 / 60 // 1コマ
 
@@ -173,23 +179,36 @@ function addToTimeline(item, at = null) {
 
 // ===== 元に戻す / やり直す =====
 
+// 今の状態をまるごと文字にする（クリップとテキスト）
+function snapshot() {
+  return JSON.stringify({ timeline, texts })
+}
+
+function restore(text) {
+  const data = JSON.parse(text)
+  timeline = data.timeline
+  texts = data.texts
+}
+
 function save() {
-  past.push(JSON.stringify(timeline))
+  const state = snapshot()
+  if (past[past.length - 1] === state) return // 同じなら記録しない
+  past.push(state)
   if (past.length > 100) past.shift()
   future = []
 }
 
 function undo() {
   if (!past.length) return
-  future.push(JSON.stringify(timeline))
-  timeline = JSON.parse(past.pop())
+  future.push(snapshot())
+  restore(past.pop())
   changed()
 }
 
 function redo() {
   if (!future.length) return
-  past.push(JSON.stringify(timeline))
-  timeline = JSON.parse(future.pop())
+  past.push(snapshot())
+  restore(future.pop())
   changed()
 }
 
@@ -197,6 +216,7 @@ function redo() {
 function changed() {
   drawTimeline()
   drawPanel()
+  drawBusy()
   seek(Math.min(now, totalTime()))
   saveSoon()
 }
@@ -228,6 +248,7 @@ function split() {
 
 // 選んでるクリップを消す（後ろのクリップは前につめる）
 function remove() {
+  if (pickedText !== null) return removeText()
   const i = timeline.findIndex((c) => c.id === picked)
   if (i < 0) {
     toast('消したいクリップをクリックで選んでね')
@@ -243,17 +264,75 @@ function remove() {
 
 // ===== プレビュー再生 =====
 
-// プレイヤーにそのクリップの動画を入れる
-function loadInto(clip) {
+// ===== モーションブラーのプレビュー =====
+// ブラーをかけたクリップは、裏でブラー付きの動画を作って、できたらそっちを再生する
+
+function blurKey(c) {
+  return [c.path, c.start, c.end, c.blur || 0, allBlur, $('fpsSel').value].join('|')
+}
+
+// このクリップを再生するときに使う動画（offset = 動画の0秒が、元の動画の何秒目か）
+function mediaOf(c) {
+  if (!c.blur && !allBlur) return { url: c.url, offset: 0 }
+  const key = blurKey(c)
+  const p = proxies[key]
+  if (p && p !== 'making') return { url: window.api.toUrl(p), offset: c.start }
+  if (p === undefined) wantProxy(key, c)
+  return { url: c.url, offset: 0 } // できるまではふつうの動画
+}
+
+// ちょっと待ってから作る（スライダーを動かしてる最中に何個も作らないように）
+function wantProxy(key, c) {
+  waiting[key] = { path: c.path, start: c.start, end: c.end, blur: c.blur || 0, all: allBlur, fps: Number($('fpsSel').value) }
+  clearTimeout(proxyTimer)
+  proxyTimer = setTimeout(makeProxies, 700)
+  drawBusy()
+}
+
+function makeProxies() {
+  // もう使ってない注文はすてる
+  const used = new Set(timeline.filter((c) => c.blur || allBlur).map(blurKey))
+  for (const key of Object.keys(waiting)) {
+    if (!used.has(key)) {
+      delete waiting[key]
+      continue
+    }
+    const job = waiting[key]
+    delete waiting[key]
+    proxies[key] = 'making'
+    window.api.makeBlurPreview(job).then((file) => {
+      proxies[key] = file || null
+      drawBusy()
+      if (!playing) showFrame() // できたらプレビューを入れかえる
+    })
+  }
+  drawBusy()
+}
+
+// 左下のくるくる
+function drawBusy() {
+  const used = new Set(timeline.filter((c) => c.blur || allBlur).map(blurKey))
+  const working = [...used].some((key) => waiting[key] || proxies[key] === 'making')
+  $('busy').classList.toggle('hidden', !working)
+}
+
+function blurChanged() {
+  if (!playing) showFrame()
+  drawBusy()
+}
+
+// プレイヤーに動画を入れる
+function loadInto(m) {
+  media = m
   return new Promise((resolve) => {
-    if (player.dataset.path === clip.path) {
+    if (player.dataset.path === m.url) {
       if (player.readyState >= 1) return resolve()
       player.addEventListener('loadedmetadata', () => resolve(), { once: true })
       return
     }
-    player.dataset.path = clip.path
+    player.dataset.path = m.url
     player.addEventListener('loadedmetadata', () => resolve(), { once: true })
-    player.src = clip.url
+    player.src = m.url
   })
 }
 
@@ -264,6 +343,7 @@ async function showFrame() {
     player.removeAttribute('src')
     player.dataset.path = ''
     player.load()
+    media = { url: '', offset: 0 }
     current = -1
     $('noClip').classList.remove('hidden')
     return
@@ -272,8 +352,8 @@ async function showFrame() {
   const spot = spotAt(now)
   const clip = timeline[spot.index]
   current = spot.index
-  await loadInto(clip)
-  player.currentTime = sourceTime(clip, spot.inside)
+  await loadInto(mediaOf(clip))
+  player.currentTime = sourceTime(clip, spot.inside) - media.offset
   setSound(clip, timeToU(clip, spot.inside))
 }
 
@@ -312,8 +392,9 @@ async function tick() {
   const clip = timeline[current]
   if (!clip) return pause()
 
-  const u = (player.currentTime - clip.start) / (clip.end - clip.start)
-  if (u >= 0.999 || player.currentTime >= clip.end - 0.005 || player.ended) {
+  const source = player.currentTime + media.offset // 元の動画で何秒目か
+  const u = (source - clip.start) / (clip.end - clip.start)
+  if (u >= 0.999 || source >= clip.end - 0.005 || player.ended) {
     if (current >= timeline.length - 1) {
       now = totalTime()
       pause()
@@ -323,8 +404,8 @@ async function tick() {
     current++
     const next = timeline[current]
     now = startOf(current)
-    await loadInto(next)
-    player.currentTime = next.start
+    await loadInto(mediaOf(next))
+    player.currentTime = next.start - media.offset
     setSound(next, 0)
     if (playing) player.play()
   } else {
@@ -374,11 +455,36 @@ function drawTimeline() {
     x += w
   })
 
+  drawTextTrack()
+
   $('splitBtn').disabled = !timeline.length
-  $('deleteBtn').disabled = picked === null
+  $('deleteBtn').disabled = picked === null && pickedText === null
   $('undoBtn').disabled = !past.length
   $('redoBtn').disabled = !future.length
   drawPlayhead()
+}
+
+// テキストの段（重なったら段をふやす）
+function drawTextTrack() {
+  const box = $('ttrack')
+  box.innerHTML = ''
+  const ends = [] // 段ごとに、最後のテキストが終わる時間
+  const sorted = [...texts].sort((a, b) => a.start - b.start)
+  for (const t of sorted) {
+    let lane = ends.findIndex((end) => end <= t.start + 0.001)
+    if (lane < 0) lane = ends.length
+    ends[lane] = t.start + t.length
+    const el = document.createElement('div')
+    el.className = 'tclip' + (t.id === pickedText ? ' picked' : '')
+    el.style.left = t.start * zoom + 'px'
+    el.style.width = Math.max(t.length * zoom, 8) + 'px'
+    el.style.top = lane * 28 + 'px'
+    el.dataset.id = t.id
+    el.innerHTML = '<div class="hand left" data-side="left"></div><div class="hand right" data-side="right"></div>'
+    el.append(t.text.split('\n')[0] || ' ')
+    box.appendChild(el)
+  }
+  box.style.height = Math.max(1, ends.length) * 28 + 'px'
 }
 
 // クリップについている設定の小さいラベル
@@ -435,7 +541,82 @@ function drawPlayhead() {
   $('playhead').style.left = now * zoom + 'px'
   $('timeText').textContent = `${fmt(now)} / ${fmt(totalTime())}`
   drawPanelHead()
+  drawOverlay()
 }
+
+// ===== プレビューの上にテキストを描く =====
+
+function drawOverlay() {
+  const canvas = $('overlay')
+  const r = canvas.getBoundingClientRect()
+  if (!r.width) return
+  const scale = window.devicePixelRatio || 1
+  const W = Math.round(r.width * scale)
+  const H = Math.round(r.height * scale)
+  if (canvas.width !== W || canvas.height !== H) {
+    canvas.width = W
+    canvas.height = H
+  }
+  const ctx = canvas.getContext('2d')
+  ctx.clearRect(0, 0, W, H)
+  for (const item of texts) {
+    item.box = drawText(ctx, item, now - item.start, W, H)
+    // 選んでるテキストは点線で囲む
+    if (item.box && item.id === pickedText) {
+      const b = item.box
+      ctx.save()
+      ctx.strokeStyle = '#fff'
+      ctx.lineWidth = 1.5 * scale
+      ctx.setLineDash([6 * scale, 4 * scale])
+      ctx.strokeRect(b.x - 8 * scale, b.y - 6 * scale, b.w + 16 * scale, b.h + 12 * scale)
+      ctx.restore()
+    }
+  }
+}
+
+// プレビューの文字をドラッグで動かす
+let textDrag = null
+$('overlay').addEventListener('pointerdown', (e) => {
+  const canvas = $('overlay')
+  const r = canvas.getBoundingClientRect()
+  const scale = canvas.width / r.width
+  const x = (e.clientX - r.left) * scale
+  const y = (e.clientY - r.top) * scale
+  // 上にあるものから順にさがす
+  const hit = [...texts].reverse().find((t) => t.box && x > t.box.x - 10 && x < t.box.x + t.box.w + 10 && y > t.box.y - 10 && y < t.box.y + t.box.h + 10)
+  if (!hit) {
+    if (pickedText !== null) {
+      pickedText = null
+      drawTimeline()
+      drawPanel()
+      drawOverlay()
+    }
+    return
+  }
+  pause()
+  save()
+  pickedText = hit.id
+  focusText()
+  textDrag = { item: hit, x0: e.clientX, y0: e.clientY, x: hit.x, y: hit.y, w: r.width, h: r.height }
+  canvas.setPointerCapture(e.pointerId)
+  drawTimeline()
+  drawPanel()
+  drawOverlay()
+})
+$('overlay').addEventListener('pointermove', (e) => {
+  if (!textDrag) return
+  const d = textDrag
+  d.item.x = clamp(d.x + (e.clientX - d.x0) / d.w, 0, 1)
+  d.item.y = clamp(d.y + (e.clientY - d.y0) / d.h, 0, 1)
+  drawOverlay()
+})
+$('overlay').addEventListener('pointerup', () => {
+  if (!textDrag) return
+  textDrag = null
+  saveSoon()
+})
+
+new ResizeObserver(() => drawOverlay()).observe($('screen'))
 
 function zoomTo(z) {
   const box = $('scroll')
@@ -476,6 +657,22 @@ function showDropLine(index) {
 
 $('inner').addEventListener('mousedown', (e) => {
   const clipEl = e.target.closest('.clip')
+  const textEl = e.target.closest('.tclip')
+
+  if (textEl) {
+    // テキストをつかんだ → 選ぶ（はしなら長さ、まん中なら動かす）
+    const t = texts.find((x) => x.id === Number(textEl.dataset.id))
+    pause()
+    save()
+    pickedText = t.id
+    focusText()
+    const side = e.target.classList.contains('hand') ? e.target.dataset.side : 'move'
+    drag = { type: 'text', t, side, x0: e.clientX, start: t.start, length: t.length }
+    drawTimeline()
+    drawPanel()
+    drawOverlay()
+    return
+  }
 
   if (e.target.classList.contains('hand')) {
     // 端っこをつかんだ → 長さを変える
@@ -484,6 +681,7 @@ $('inner').addEventListener('mousedown', (e) => {
     save()
     pause()
     picked = c.id
+    focusClip()
     drag = { type: 'trim', i, side: e.target.dataset.side, x0: e.clientX, start: c.start, end: c.end }
     drawTimeline()
     drawPanel()
@@ -491,13 +689,15 @@ $('inner').addEventListener('mousedown', (e) => {
     // クリップをつかんだ → 選ぶ（動かしたら並べ替え）
     const i = Number(clipEl.dataset.index)
     picked = timeline[i].id
+    focusClip()
     drag = { type: 'move', i, x0: e.clientX, moved: false }
     drawTimeline()
     drawPanel()
   } else {
     // 何もないところ → 再生位置を動かす（選ぶのはやめる）
-    if (e.target.closest('#track') || e.target.id === 'inner') {
+    if (e.target.closest('#track') || e.target.closest('#ttrack') || e.target.id === 'inner') {
       picked = null
+      pickedText = null
       drawTimeline()
       drawPanel()
     }
@@ -511,6 +711,20 @@ window.addEventListener('mousemove', (e) => {
 
   if (drag.type === 'seek') {
     seek(xOnTrack(e) / zoom)
+  }
+
+  if (drag.type === 'text') {
+    const t = drag.t
+    const move = (e.clientX - drag.x0) / zoom
+    if (drag.side === 'move') t.start = Math.max(0, drag.start + move)
+    if (drag.side === 'right') t.length = Math.max(0.2, drag.length + move)
+    if (drag.side === 'left') {
+      t.start = clamp(drag.start + move, 0, drag.start + drag.length - 0.2)
+      t.length = drag.start + drag.length - t.start
+    }
+    drawTimeline()
+    drawPanel()
+    drawOverlay()
   }
 
   if (drag.type === 'trim') {
@@ -541,6 +755,14 @@ window.addEventListener('mouseup', (e) => {
     const c = timeline[drag.i]
     if (c.start === drag.start && c.end === drag.end) past.pop() // 変わってなければ記録しない
     changed()
+  }
+
+  if (drag.type === 'text') {
+    const t = drag.t
+    if (t.start === drag.start && t.length === drag.length) {
+      past.pop()
+      seek(xOnTrack(e) / zoom) // クリックしただけ → そこに再生位置を移動
+    } else changed()
   }
 
   if (drag.type === 'move' && !drag.moved) {
@@ -622,7 +844,8 @@ function busy() {
 document.addEventListener('keydown', (e) => {
   if (busy()) return
   if (e.metaKey || e.ctrlKey) return // ⌘のショートカットはメニューにまかせる
-  if (e.target.tagName === 'SELECT') return
+  const tag = e.target.tagName
+  if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && e.target.type !== 'range')) return
 
   const key = e.key
   if (key === ' ') {
@@ -726,6 +949,9 @@ $('goBtn').onclick = async () => {
   const options = { size: $('sizeSel').value, fps: Number($('fpsSel').value), blur: allBlur }
 
   $('bar').classList.remove('hidden')
+  $('exportMsg').textContent = '文字を準備中…'
+  options.texts = await makeTextLayers(options.size, options.fps)
+  $('exportMsg').textContent = ''
   const result = await window.api.exportVideo(clips, options)
 
   exporting = false
@@ -742,6 +968,43 @@ $('goBtn').onclick = async () => {
     $('exportMsg').textContent = '⚠️ ' + result.message
     console.log(result.log)
   }
+}
+
+// テキストを書き出し用の画像にする
+// 動いているところは1コマずつ、止まっているところは1枚にまとめる
+async function makeTextLayers(size, fps) {
+  const H = Number(size)
+  const W = Math.round((H * 16) / 9)
+  const total = totalTime()
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')
+  const step = 1 / fps
+  const layers = []
+  await window.api.clearTextLayers()
+
+  for (const item of texts) {
+    if (item.start >= total) continue
+    const len = Math.min(item.length, total - item.start)
+    const frames = []
+    let t = 0
+    while (t < len - 1e-6) {
+      let dur = step
+      if (!textMoving(item, t, step)) {
+        while (t + dur + step <= len && !textMoving(item, t + dur, step)) dur += step
+      }
+      dur = Math.min(dur, len - t)
+      ctx.clearRect(0, 0, W, H)
+      drawText(ctx, item, t, W, H)
+      const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'))
+      frames.push({ png: new Uint8Array(await blob.arrayBuffer()), dur })
+      t += dur
+    }
+    const list = await window.api.saveTextLayer(layers.length, frames)
+    layers.push({ list, start: item.start })
+  }
+  return layers
 }
 
 $('cancelBtn').onclick = () => {
@@ -824,6 +1087,10 @@ function projectData() {
       const { id, url, ...rest } = c // id と url は保存しなくていい
       return rest
     }),
+    texts: texts.map((t) => {
+      const { box, ...rest } = t // box は保存しなくていい
+      return rest
+    }),
     zoom,
     blur: allBlur,
     size: $('sizeSel').value,
@@ -872,6 +1139,10 @@ async function openProject(p) {
   project = p
   library = (p.library || []).map((x) => ({ ...x, id: nextId++, url: window.api.toUrl(x.path) }))
   timeline = (p.timeline || []).map((c) => ({ ...c, id: nextId++, url: window.api.toUrl(c.path) }))
+  texts = (p.texts || []).map((t) => ({ ...t, id: nextId++ }))
+  pickedText = null
+  tool = 'media'
+  drawerOpen = true
   zoom = p.zoom || 40
   allBlur = p.blur || 0
   $('zoom').value = zoom

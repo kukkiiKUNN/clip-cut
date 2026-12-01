@@ -14,6 +14,9 @@ contextBridge.exposeInMainWorld('api', {
   missingFiles: (paths) => ipcRenderer.invoke('missing-files', paths),
   openHome: () => ipcRenderer.invoke('open-home'),
   makeThumbs: (file, length) => ipcRenderer.invoke('make-thumbs', file, length),
+  makeBlurPreview: (job) => ipcRenderer.invoke('make-blur-preview', job),
+  clearTextLayers: () => ipcRenderer.invoke('clear-text-layers'),
+  saveTextLayer: (index, frames) => ipcRenderer.invoke('save-text-layer', index, frames),
 
   // ファイルの場所 → <video>で読める形に
   // （日本語やスペース、# が入った名前でも大丈夫なように変換）

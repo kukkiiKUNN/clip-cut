@@ -124,6 +124,11 @@ function makeArgs(clips, sounds, options, savePath, encoder) {
   for (const c of clips) {
     args.push('-ss', c.start.toFixed(3), '-t', (c.end - c.start).toFixed(3), '-i', c.path)
   }
+  // テキスト（画面で作った透明な画像の連番）
+  const texts = options.texts || []
+  for (const t of texts) {
+    args.push('-f', 'concat', '-safe', '0', '-i', t.list)
+  }
 
   let filter = ''
   let join = ''
@@ -152,12 +157,25 @@ function makeArgs(clips, sounds, options, savePath, encoder) {
     join += `[v${i}][a${i}]`
   })
 
-  // 動画全体のモーションブラー
-  if (blurFrames(options.blur) > 1) {
-    filter += `${join}concat=n=${clips.length}:v=1:a=1[cv][outa];[cv]tmix=frames=${blurFrames(options.blur)}[outv]`
-  } else {
-    filter += `${join}concat=n=${clips.length}:v=1:a=1[outv][outa]`
+  filter += `${join}concat=n=${clips.length}:v=1:a=1[m0][outa]`
+  let now = 'm0' // 今の映像の名前（つなぐたびに m1, m2… と変わる）
+  let count = 0
+  const step = (text) => {
+    count++
+    filter += `;[${now}]${text}[m${count}]`
+    now = 'm' + count
   }
+
+  // 動画全体のモーションブラー
+  if (blurFrames(options.blur) > 1) step(`tmix=frames=${blurFrames(options.blur)}`)
+
+  // テキストを上にのせる（出る時間までずらして重ねる）
+  texts.forEach((t, j) => {
+    const n = clips.length + j
+    filter += `;[${n}:v]format=rgba,setpts=PTS-STARTPTS+${num(t.start)}/TB[t${j}]`
+    step(`[t${j}]overlay=0:0:eof_action=pass`)
+  })
+  filter += `;[${now}]format=yuv420p[outv]`
 
   args.push('-filter_complex', filter, '-map', '[outv]', '-map', '[outa]')
 
@@ -231,4 +249,4 @@ function stop() {
   if (job) job.kill('SIGKILL')
 }
 
-module.exports = { run, stop, makeArgs, ffmpeg }
+module.exports = { run, stop, makeArgs, ffmpeg, blurFrames }

@@ -27,6 +27,7 @@
       "updater.js",
       "projects.js",
       "thumbs.js",
+      "preview.js",
       "settings.js",
       "src/**/*",
       "package.json"
