@@ -166,7 +166,7 @@ function drawLibrary() {
     card.innerHTML = `
       <div class="thumb"><video muted preload="metadata"></video><span class="len"></span></div>
       <div class="name"></div>
-      <button class="add" title="タイムラインに追加">＋</button>`
+      <button class="add" title="タイムラインに追加">${icon('plus', 14)}</button>`
     card.querySelector('video').src = item.url + '#t=1'
     card.querySelector('.len').textContent = fmt(item.length)
     card.querySelector('.name').textContent = item.name
@@ -464,7 +464,7 @@ async function play() {
   if (!timeline.length) return
   if (now >= totalTime() - 0.02) now = 0
   playing = true
-  $('playBtn').textContent = '❚❚'
+  $('playBtn').innerHTML = icon('pause')
   await showFrame()
   main.video.play()
   if (back.on) back.video.play()
@@ -477,7 +477,7 @@ function pause() {
   A.video.pause()
   B.video.pause()
   for (const el of Object.values(audioEls)) el.pause()
-  $('playBtn').textContent = '▶'
+  $('playBtn').innerHTML = icon('play')
 }
 
 // 再生中ずっと動く
@@ -711,7 +711,7 @@ function drawTimeline() {
       const m = document.createElement('button')
       const has = c.trans && c.trans.type !== 'none'
       m.className = 'tmark' + (has ? '' : ' none')
-      m.textContent = has ? '⧓' : '+'
+      m.innerHTML = icon(has ? 'trans' : 'plus', 12)
       m.title = has ? 'トランジション：' + TRANSITIONS[c.trans.type] : 'トランジションを付ける'
       m.style.left = (startOf(i) + d / 2) * zoom + 'px'
       m.dataset.index = i
@@ -751,6 +751,7 @@ function drawTextTrack() {
     el.style.top = lane * 28 + 'px'
     el.dataset.id = t.id
     el.innerHTML = '<div class="hand left" data-side="left"></div><div class="hand right" data-side="right"></div>'
+    el.insertAdjacentHTML('beforeend', icon('text', 13))
     el.append(t.text.split('\n')[0] || ' ')
     box.appendChild(el)
   }
@@ -762,11 +763,11 @@ function drawHeads() {
   const box = $('heads')
   const scroll = $('scroll')
   const rows = [
-    ['text', 'ttrack', 'T', ['lock', 'hide']],
-    ['video', 'track', '▶', ['lock', 'hide', 'mute']],
-    ['audio', 'atrack', '♪', ['lock', 'mute']]
+    ['text', 'ttrack', 'text', ['lock', 'hide']],
+    ['video', 'track', 'video', ['lock', 'hide', 'mute']],
+    ['audio', 'atrack', 'music', ['lock', 'mute']]
   ]
-  const icon = { lock: ['🔓', '🔒'], hide: ['👁', '🙈'], mute: ['🔊', '🔇'] }
+  const icons = { lock: ['unlock', 'lock'], hide: ['eye', 'eyeOff'], mute: ['sound', 'mute'] }
   const name = { lock: 'ロック', hide: '表示', mute: '音' }
   box.innerHTML = ''
   for (const [key, id, mark, btns] of rows) {
@@ -775,7 +776,7 @@ function drawHeads() {
     head.className = 'head'
     head.style.top = row.offsetTop - scroll.scrollTop + 'px'
     head.style.height = row.offsetHeight + 'px'
-    head.innerHTML = `<i>${mark}</i>` + btns.map((b) => `<button data-b="${b}" class="${tracks[key][b] ? 'off' : ''}" title="${name[b]}">${icon[b][tracks[key][b] ? 1 : 0]}</button>`).join('')
+    head.innerHTML = `<i>${icon(mark, 14)}</i>` + btns.map((b) => `<button data-b="${b}" class="${tracks[key][b] ? 'off' : ''}" title="${name[b]}">${icon(icons[b][tracks[key][b] ? 1 : 0], 16)}</button>`).join('')
     head.querySelectorAll('button').forEach((b) => {
       b.onclick = () => {
         tracks[key][b.dataset.b] = !tracks[key][b.dataset.b]
@@ -807,6 +808,7 @@ function drawAudioTrack() {
     el.style.top = lane * 32 + 'px'
     el.dataset.id = a.id
     el.innerHTML = '<div class="hand left" data-side="left"></div><div class="hand right" data-side="right"></div>'
+    el.insertAdjacentHTML('beforeend', icon('music', 13))
     el.append(a.name)
     box.appendChild(el)
   }
@@ -818,7 +820,7 @@ function drawHighlights() {
   for (const h of highlights) {
     const star = document.createElement('div')
     star.className = 'hl'
-    star.textContent = '★'
+    star.innerHTML = icon('star', 13)
     star.title = 'ハイライト ' + fmt(h.t)
     star.style.left = h.t * zoom + 'px'
     star.onmousedown = (e) => {
@@ -835,8 +837,8 @@ function badges(c) {
   if (c.speedCurve) html += '<i class="badge">速度カーブ</i>'
   else if ((c.speed || 1) !== 1) html += `<i class="badge">${c.speed}x</i>`
   if (c.volumeCurve) html += '<i class="badge">音量カーブ</i>'
-  else if (c.volume === 0) html += '<i class="badge">🔇</i>'
-  else if (c.volume !== undefined && c.volume !== 1) html += `<i class="badge">🔊${Math.round(c.volume * 100)}%</i>`
+  else if (c.volume === 0) html += '<i class="badge">ミュート</i>'
+  else if (c.volume !== undefined && c.volume !== 1) html += `<i class="badge">音量 ${Math.round(c.volume * 100)}%</i>`
   if (c.blur) html += '<i class="badge">ブラー</i>'
   if (c.effect && c.effect.type !== 'none') html += `<i class="badge">${EFFECTS[c.effect.type]}</i>`
   return html
@@ -1510,12 +1512,14 @@ $('goBtn').onclick = async () => {
   $('cancelBtn').textContent = '閉じる'
 
   if (result.ok) {
-    $('exportMsg').innerHTML = '🎉 完成！<br><button id="showBtn" class="small">Finderで見る</button>'
+    $('exportMsg').innerHTML = `<span class="ok-line">${icon('check')}完成！</span><button id="showBtn" class="small" data-icon="folder">Finderで見る</button>`
+    fillIcons($('exportMsg'))
     $('showBtn').onclick = () => window.api.showFile(result.path)
   } else if (result.canceled) {
     $('bar').classList.add('hidden')
   } else {
-    $('exportMsg').textContent = '⚠️ ' + result.message
+    $('exportMsg').innerHTML = `<span class="ng-line">${icon('alert')}</span>`
+    $('exportMsg').querySelector('.ng-line').append(result.message)
     console.log(result.log)
   }
 }
@@ -1638,7 +1642,7 @@ async function findHighlights() {
     .slice(0, 30)
     .map((g) => ({ t: g.t, level: clamp((g.db - line) / (top - line), 0.1, 1) }))
     .sort((a, b) => a.t - b.t)
-  $('hlMsg').textContent = highlights.length ? `${highlights.length}個見つかったよ。★を押すとそこに飛ぶよ` : '見つからなかった…感度を上げてみてね'
+  $('hlMsg').textContent = highlights.length ? `${highlights.length}個見つかったよ。星の印を押すとそこに飛ぶよ` : '見つからなかった…感度を上げてみてね'
   drawTimeline()
   drawHlList()
   saveSoon()
@@ -1650,7 +1654,7 @@ function drawHlList() {
   for (const h of highlights) {
     const row = document.createElement('div')
     row.className = 'hl-row'
-    row.innerHTML = `<b style="color:#ffd23f">★</b><span>${fmt(h.t)}</span><span class="lv"><i style="width:${Math.round(h.level * 100)}%"></i></span>`
+    row.innerHTML = `<b class="hl-star">${icon('star', 14)}</b><span>${fmt(h.t)}</span><span class="lv"><i style="width:${Math.round(h.level * 100)}%"></i></span>`
     row.onclick = () => seek(Math.max(0, h.t - 1)) // 1秒前から見る
     box.appendChild(row)
   }
@@ -1678,7 +1682,7 @@ async function makeCaptions() {
   $('capBtn').disabled = false
   $('capBar').classList.add('hidden')
   if (!r.ok) {
-    $('capMsg').textContent = '⚠️ ' + r.message
+    $('capMsg').textContent = 'うまくいかなかった：' + r.message
     if (r.log) console.log(r.log)
     return
   }
@@ -1838,7 +1842,7 @@ $('aboutClose').onclick = () => $('aboutBox').classList.add('hidden')
 function previewMoved() {
   const out = !!popups.preview
   $('stageNote').classList.toggle('hidden', !out)
-  $('popPreview').textContent = out ? '⤓' : '⧉'
+  $('popPreview').innerHTML = icon(out ? 'popIn' : 'popOut')
   $('popPreview').title = out ? 'メインの画面に戻す' : 'プレビューを別ウィンドウに出す'
   if (out) new popups.preview.ResizeObserver(() => drawOverlay()).observe($('screen'))
   if (playing) player.play() // 引っ越すと止まるので、再生中ならもう一回再生
@@ -1848,7 +1852,7 @@ function previewMoved() {
 // 道具を出し入れしたとき
 function toolsMoved() {
   $('popTools').classList.toggle('on', !!popups.tools)
-  $('popTools').textContent = popups.tools ? '⤓' : '⧉'
+  $('popTools').innerHTML = icon(popups.tools ? 'popIn' : 'popOut')
   drawPanel()
 }
 
@@ -1930,7 +1934,7 @@ async function saveNow() {
   saveTimer = null
   project = projectData()
   await window.api.saveProject(project)
-  $('saveText').textContent = '保存済み ✓'
+  $('saveText').textContent = '保存済み'
 }
 
 // アプリを閉じるとき、保存がまだなら今すぐ保存
@@ -1979,7 +1983,7 @@ async function openProject(p) {
   current = -1
   player.dataset.path = ''
   $('nameBtn').textContent = p.name
-  $('saveText').textContent = '保存済み ✓'
+  $('saveText').textContent = '保存済み'
 
   document.body.classList.remove('at-home')
   drawLibrary()
@@ -2018,8 +2022,8 @@ async function drawHome() {
       <div class="thumb"></div>
       <div class="info"><div class="title"></div><div class="meta"></div></div>
       <div class="acts">
-        <button class="small ren" title="名前を変える">✎</button>
-        <button class="small del" title="削除">🗑</button>
+        <button class="small ren" title="名前を変える">${icon('edit', 15)}</button>
+        <button class="small del" title="削除">${icon('trash', 15)}</button>
       </div>`
 
     if (first) {
@@ -2029,7 +2033,7 @@ async function drawHome() {
       v.src = window.api.toUrl(first.path) + '#t=' + ((first.start || 0) + 1)
       el.querySelector('.thumb').appendChild(v)
     } else {
-      el.querySelector('.thumb').innerHTML = '<div class="no-thumb">🎮</div>'
+      el.querySelector('.thumb').innerHTML = `<div class="no-thumb">${icon('gamepad', 34)}</div>`
     }
     el.querySelector('.title').textContent = p.name
     el.querySelector('.meta').textContent = `${dateText(p.updatedAt)} ・ ${fmt(total).slice(0, -3)} ・ クリップ ${clips.length}個`
@@ -2088,6 +2092,9 @@ function ask({ title, text = '', input = null, yes = 'OK', danger = false }) {
 }
 
 // ===== スタート =====
+
+fillIcons()
+$('playBtn').innerHTML = icon('play')
 
 setupPanel()
 

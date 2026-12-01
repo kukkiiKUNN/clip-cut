@@ -104,12 +104,13 @@ function buildKind(kind) {
       <svg class="curve" viewBox="0 0 260 150"></svg>
       <div class="label-row"><span class="dim">選んだ点</span><b class="point-value"></b></div>
       <div class="btns">
-        <button class="add">＋ 点を追加</button>
-        <button class="del">－ 点を削除</button>
+        <button class="add" data-icon="plus">点を追加</button>
+        <button class="del" data-icon="minus">点を削除</button>
         <button class="reset">リセット</button>
       </div>
     </div>
     <p class="dim small info"></p>`
+  fillIcons(box)
 
   const q = (s) => box.querySelector(s)
 
@@ -523,7 +524,7 @@ function drawTfPane(c) {
   const here = !!keyHere(c)
   $$('#tfEdit .kf').forEach((b) => {
     b.classList.toggle('on', here)
-    b.textContent = here ? '◆' : '◇'
+    b.innerHTML = icon(here ? 'diamondOn' : 'diamond', 15)
   })
   const n = (c.keys || []).length
   $('keyInfo').textContent = n ? `キーフレーム ${n}個` : 'キーフレームなし'
@@ -533,30 +534,31 @@ function setupTfPane() {
   $('tfEdit').innerHTML = `
     <div class="prop"><span>スケール</span>
       <div class="inputs"><input type="range" data-tf="s" min="0.1" max="5" step="0.01"><input type="number" data-tfn="s" step="1" style="width:64px">%</div>
-      <button class="kf" title="キーフレーム">◇</button></div>
+      <button class="kf" title="キーフレーム" data-icon="diamond"></button></div>
     <div class="prop"><span>位置</span>
       <div class="inputs"><label>X<input type="number" data-tfn="x" step="1"></label><label>Y<input type="number" data-tfn="y" step="1"></label></div>
-      <button class="kf" title="キーフレーム">◇</button></div>
+      <button class="kf" title="キーフレーム" data-icon="diamond"></button></div>
     <div class="prop"><span>回転</span>
       <div class="inputs"><input type="range" data-tf="r" min="-180" max="180" step="1"><input type="number" data-tfn="r" step="1" style="width:64px">°</div>
-      <button class="kf" title="キーフレーム">◇</button></div>
+      <button class="kf" title="キーフレーム" data-icon="diamond"></button></div>
     <div class="align">
-      <button data-al="left" title="左にそろえる">⇤</button>
-      <button data-al="hcenter" title="横のまん中">⇹</button>
-      <button data-al="right" title="右にそろえる">⇥</button>
-      <button data-al="top" title="上にそろえる">⤒</button>
-      <button data-al="vcenter" title="たてのまん中">⇕</button>
-      <button data-al="bottom" title="下にそろえる">⤓</button>
+      <button data-al="left" title="左にそろえる" data-icon="alignLeft"></button>
+      <button data-al="hcenter" title="横のまん中" data-icon="alignHCenter"></button>
+      <button data-al="right" title="右にそろえる" data-icon="alignRight"></button>
+      <button data-al="top" title="上にそろえる" data-icon="alignTop"></button>
+      <button data-al="vcenter" title="たてのまん中" data-icon="alignVCenter"></button>
+      <button data-al="bottom" title="下にそろえる" data-icon="alignBottom"></button>
     </div>
     <p class="dim small">プレビューで動画をドラッグして動かしたり、四すみの丸で大きさを変えたりもできるよ。</p>
     <div class="sub">キーフレーム（時間で動かす）</div>
     <div class="keys">
-      <button id="keyPrev" title="前のキーフレームへ">◀</button>
-      <button id="keyNext" title="次のキーフレームへ">▶</button>
+      <button id="keyPrev" title="前のキーフレームへ" data-icon="prev"></button>
+      <button id="keyNext" title="次のキーフレームへ" data-icon="next"></button>
       <span id="keyInfo" class="dim small"></span>
     </div>
-    <p class="dim small">◇ を押すと、今の「位置・大きさ・回転」をおぼえるよ（◆になる）。2つ以上あると、そのあいだをなめらかに動く（ズームインとか）。</p>
+    <p class="dim small">右はしのひし形を押すと、今の「位置・大きさ・回転」をおぼえるよ（ぬりつぶしになる）。2つ以上あると、そのあいだをなめらかに動く（ズームインとか）。</p>
     <button id="tfReset" class="small">変形を元に戻す</button>`
+  fillIcons($('tfEdit'))
 
   // 変えた値を反映
   const apply = (change) => {
@@ -790,8 +792,9 @@ function drawAudioList() {
   for (const item of list) {
     const row = document.createElement('div')
     row.className = 'aitem'
-    row.innerHTML = `<span class="nm"></span><span class="dim small">${fmt(item.length).slice(0, -3)}</span><button title="再生位置に入れる">＋</button>`
-    row.querySelector('.nm').textContent = '♪ ' + item.name
+    row.innerHTML = `<span class="nm"></span><span class="dim small">${fmt(item.length).slice(0, -3)}</span><button title="再生位置に入れる">${icon('plus', 14)}</button>`
+    row.querySelector('.nm').textContent = item.name
+    row.querySelector('.nm').insertAdjacentHTML('afterbegin', icon('music', 14))
     row.querySelector('button').onclick = () => addAudio(item)
     box.appendChild(row)
   }
@@ -806,7 +809,7 @@ function drawAudioPane() {
   const a = pickedAudioItem()
   if (!a) {
     editingAudio = null
-    box.innerHTML = '<p class="dim small">タイムラインの緑の段（♪）をクリックすると、音量やフェードを変えられるよ。</p>'
+    box.innerHTML = '<p class="dim small">タイムラインの緑の段（音の段）をクリックすると、音量やフェードを変えられるよ。</p>'
     return
   }
   if (a.id !== editingAudio) {

@@ -12,7 +12,7 @@
   <!-- 上のバー -->
   <header id="top">
     <div class="logo home-only">Clip<span>Cut</span></div>
-    <button id="backBtn" class="small editor-only" title="プロジェクト一覧に戻る">‹ 一覧</button>
+    <button id="backBtn" class="small editor-only" title="プロジェクト一覧に戻る" data-icon="prev">一覧</button>
     <div class="grow"></div>
     <button id="nameBtn" class="editor-only" title="クリックで名前を変える"></button>
     <span id="saveText" class="dim editor-only"></span>
@@ -30,11 +30,11 @@
     <div class="home-wrap">
       <div class="home-head">
         <h1>プロジェクト</h1>
-        <button id="folderBtn" class="small">📁 保存フォルダを開く</button>
+        <button id="folderBtn" class="small" data-icon="folder">保存フォルダを開く</button>
       </div>
       <div id="projList">
         <div id="newBtn" class="proj new">
-          <div class="plus">＋</div>
+          <div class="plus" data-icon="plus"></div>
           新しいプロジェクト
           <span class="dim">動画をここにドラッグしてもOK</span>
         </div>
@@ -56,36 +56,35 @@
           <button data-tool="effect"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/></svg><span>エフェクト</span></button>
           <button data-tool="trans"><svg viewBox="0 0 24 24"><path d="M4 5l8 7-8 7zM20 5l-8 7 8 7z"/></svg><span>トランジション</span></button>
           <button data-tool="highlight"><svg viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg><span>ハイライト</span></button>
-          <div class="grow"></div>
-          <button id="popTools" class="pop-tab" title="このパネルを別ウィンドウに出す（もう一回押すと戻る）">⧉</button>
         </nav>
 
         <div class="lib-body">
           <aside id="cats"></aside>
+          <button id="popTools" class="pop-tab" title="このパネルを別ウィンドウに出す（もう一回押すと戻る）" data-icon="popOut"></button>
           <div class="lib-main">
             <!-- メディア -->
             <section class="pane" data-pane="media">
               <div class="pane-head">
-                <button id="openBtn" class="import-btn">＋ インポート</button>
+                <button id="openBtn" class="import-btn" data-icon="plus">インポート</button>
               </div>
               <div class="sub">すべて</div>
               <div id="libList"></div>
               <div id="libEmpty" class="empty">
-                <div class="big">🎮</div>
-                動画をここにドラッグ<br>または「＋ インポート」
+                <div class="big" data-icon="gamepad"></div>
+                動画をここにドラッグ<br>または「インポート」
               </div>
             </section>
 
             <!-- オーディオ -->
             <section class="pane" data-pane="audio">
-              <div class="pane-head"><button id="openAudioBtn" class="import-btn">＋ インポート</button></div>
-              <p class="dim small">BGMや効果音（mp3・m4a・wav など）。＋で再生位置に入れるよ。</p>
+              <div class="pane-head"><button id="openAudioBtn" class="import-btn" data-icon="plus">インポート</button></div>
+              <p class="dim small">BGMや効果音（mp3・m4a・wav など）。右のボタンで再生位置に入れるよ。</p>
               <div id="audioList" class="audio-list"></div>
             </section>
 
             <!-- テキスト -->
             <section class="pane" data-pane="text">
-              <button id="addTextBtn" class="big-btn">＋ テキストを追加</button>
+              <button id="addTextBtn" class="big-btn" data-icon="plus">テキストを追加</button>
               <div class="sub">スタイル</div>
               <p class="dim small">選んでるテキストに使う／なければ新しく追加</p>
               <div id="styleList" class="style-grid"></div>
@@ -109,13 +108,13 @@
 
             <!-- トランジション -->
             <section class="pane" data-pane="trans">
-              <p class="dim small">クリップを選んでから押すと、そのクリップの前のつなぎ目に付くよ（タイムラインのつなぎ目の＋からでもOK）。</p>
+              <p class="dim small">クリップを選んでから押すと、そのクリップの前のつなぎ目に付くよ（タイムラインのつなぎ目のボタンからでもOK）。</p>
               <div id="transList" class="fx-grid"></div>
             </section>
 
             <!-- ハイライト -->
             <section class="pane" data-pane="highlight">
-              <p class="dim small">音が大きくなったところ（撃ち合い・叫んだところなど）を探して、タイムラインに ★ を付けるよ。</p>
+              <p class="dim small">音が大きくなったところ（撃ち合い・叫んだところなど）を探して、タイムラインに星の印を付けるよ。</p>
               <div class="row2"><span>感度</span><input type="range" id="hlSens" min="0" max="100" value="50"><b class="num" id="hlSensText">50</b></div>
               <button id="hlBtn" class="big-btn">ハイライトを探す</button>
               <p id="hlMsg" class="dim small"></p>
@@ -133,7 +132,7 @@
           <button id="backPreview" class="small">ここに戻す</button>
         </div>
         <div id="screen">
-          <button id="popPreview" class="pop-btn" title="プレビューを別ウィンドウに出す">⧉</button>
+          <button id="popPreview" class="pop-btn" title="プレビューを別ウィンドウに出す" data-icon="popOut"></button>
           <div id="frame">
             <div class="layer" id="layerB">
               <canvas class="bgc"></canvas>
@@ -157,7 +156,7 @@
         </div>
         <div id="playbar">
           <div id="timeText"><b>0:00.00</b> / 0:00.00</div>
-          <button id="playBtn" class="play" title="再生 / 停止（スペース）">▶</button>
+          <button id="playBtn" class="play" title="再生 / 停止（スペース）"></button>
           <div class="playbar-right">
             <select id="ratioSel" title="比率"></select>
           </div>
@@ -226,18 +225,18 @@
     <!-- 下：タイムライン -->
     <section id="timeline">
       <div id="tools">
-        <button id="undoBtn" class="icon-btn" title="元に戻す（⌘Z）">↶</button>
-        <button id="redoBtn" class="icon-btn" title="やり直す（⇧⌘Z）">↷</button>
+        <button id="undoBtn" class="icon-btn" title="元に戻す（⌘Z）" data-icon="undo"></button>
+        <button id="redoBtn" class="icon-btn" title="やり直す（⇧⌘Z）" data-icon="redo"></button>
         <div class="sep"></div>
-        <button id="splitBtn" class="icon-btn" title="再生位置で分割（S）">✂</button>
-        <button id="deleteBtn" class="icon-btn" title="選んだものを削除（Delete）">🗑</button>
+        <button id="splitBtn" class="icon-btn" title="再生位置で分割（S）" data-icon="split"></button>
+        <button id="deleteBtn" class="icon-btn" title="選んだものを削除（Delete）" data-icon="trash"></button>
         <div class="grow"></div>
-        <button id="snapBtn" class="icon-btn on" title="スナップ（ピタッとくっつく）：オン">🧲</button>
+        <button id="snapBtn" class="icon-btn on" title="スナップ（ピタッとくっつく）：オン" data-icon="magnet"></button>
         <div class="sep"></div>
-        <button id="zoomOut" class="icon-btn" title="ズームアウト">－</button>
+        <button id="zoomOut" class="icon-btn" title="ズームアウト" data-icon="minus"></button>
         <input id="zoom" type="range" min="2" max="300" value="40" title="ズーム">
-        <button id="zoomIn" class="icon-btn" title="ズームイン">＋</button>
-        <button id="fitBtn" class="small" title="全体を表示">全体</button>
+        <button id="zoomIn" class="icon-btn" title="ズームイン" data-icon="plus"></button>
+        <button id="fitBtn" class="icon-btn" title="全体を表示" data-icon="fit"></button>
       </div>
       <div id="tlbody">
         <div id="heads"></div>
@@ -293,7 +292,7 @@
       <div id="aboutStatus" class="dim"></div>
       <div id="bar2" class="bar hidden"><div id="barFill2"></div></div>
       <div class="row left">
-        <button id="checkBtn">↻ アップデートを確認</button>
+        <button id="checkBtn" data-icon="refresh">アップデートを確認</button>
         <button id="aboutUpdateBtn" class="main-btn hidden">アップデート</button>
       </div>
       <div class="sub">アップデート内容</div>
@@ -317,6 +316,7 @@
 
   <div id="toast" class="hidden"></div>
 
+  <script src="icons.js"></script>
   <script src="popup.js"></script>
   <script src="curve.js"></script>
   <script src="look.js"></script>

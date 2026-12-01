@@ -10,8 +10,8 @@ const RATIOS = {
 
 const TRANSITIONS = {
   none: 'なし', fade: 'フェード', fadeblack: '黒フェード', fadewhite: '白フラッシュ',
-  slideleft: 'スライド←', slideright: 'スライド→', slideup: 'スライド↑',
-  wipeleft: 'ワイプ←', wiperight: 'ワイプ→', circleopen: '円', zoomin: 'ズーム'
+  slideleft: 'スライド左', slideright: 'スライド右', slideup: 'スライド上',
+  wipeleft: 'ワイプ左', wiperight: 'ワイプ右', circleopen: '円', zoomin: 'ズーム'
 }
 
 const EFFECTS = {
