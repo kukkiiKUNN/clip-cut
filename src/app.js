@@ -2230,27 +2230,41 @@ $('aboutClose').onclick = () => $('aboutBox').classList.add('hidden')
 
 // ===== 別ウィンドウ =====
 
-// プレビューを出し入れしたとき
+// 別ウィンドウに出したパネルの場所は、本体から消して、ほかのパネルを広げる
+// （別ウィンドウを閉じると、自動で元の場所にもどる）
+function fitPanels() {
+  $('main').classList.toggle('no-tools', !!popups.tools)
+  $('main').classList.toggle('no-stage', !!popups.preview)
+  $('editor').classList.toggle('both-out', !!popups.tools && !!popups.preview)
+  drawTimeline()
+}
+
+// プレビューを出し入れしたとき（プレーヤーのパネルごと引っ越す）
 function previewMoved() {
   const out = !!popups.preview
-  $('stageNote').classList.toggle('hidden', !out)
+  fitPanels()
   $('popPreview').innerHTML = icon(out ? 'popIn' : 'popOut')
   $('popPreview').title = out ? 'メインの画面に戻す' : 'プレビューを別ウィンドウに出す'
   if (out) new popups.preview.ResizeObserver(() => drawOverlay()).observe($('screen'))
-  if (playing) player.play() // 引っ越すと止まるので、再生中ならもう一回再生
+  // 引っ越すと動画が止まるので、再生中ならもう一回再生
+  if (playing) {
+    if (main.on) main.video.play()
+    if (back.on) back.video.play()
+    syncOverlays()
+  }
   setTimeout(drawOverlay, 50)
 }
 
 // 道具を出し入れしたとき
 function toolsMoved() {
+  fitPanels()
   $('popTools').classList.toggle('on', !!popups.tools)
   $('popTools').innerHTML = icon(popups.tools ? 'popIn' : 'popOut')
   drawPanel()
 }
 
-$('popPreview').onclick = () => (popups.preview ? popIn('preview') : popOut('preview', $('screen'), previewMoved))
+$('popPreview').onclick = () => (popups.preview ? popIn('preview') : popOut('preview', $('stage'), previewMoved))
 $('fullBtn').onclick = () => $('popPreview').onclick()
-$('backPreview').onclick = () => popIn('preview')
 $('popTools').onclick = () => (popups.tools ? popIn('tools') : popOut('tools', $('drawer'), toolsMoved))
 
 // ===== メニューから =====

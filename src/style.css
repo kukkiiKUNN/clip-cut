@@ -116,7 +116,6 @@ body:not(.at-home) .home-only { display: none !important; }
   min-height: 0;
   transition: grid-template-columns .2s;
 }
-#main.closed { grid-template-columns: 68px 0 minmax(0, 1fr); }
 
 /* 左はしのアイコン */
 #rail {
@@ -156,7 +155,6 @@ body:not(.at-home) .home-only { display: none !important; }
   overflow-x: hidden;
   min-width: 0;
 }
-#main.closed #drawer { border: none; }
 .pane { padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 272px; }
 .pane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .clip-name { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
@@ -505,12 +503,10 @@ body.at-home.dropping .proj.new { border-color: var(--accent); }
   opacity: .55;
 }
 .pop-btn:hover { opacity: 1; background: rgba(0, 0, 0, .8); }
-#stageNote { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
 #rail .grow { flex: 1; }
 #popTools.on { color: var(--accent); }
 
 body.popup { display: block; height: 100vh; overflow: hidden; }
-body.popup-preview #screen { position: fixed; inset: 0; border-radius: 0; }
 body.popup-tools #drawer { height: 100vh; border: none; }
 
 /* ===== アイコンが増えたので、左はしを少しコンパクトに ===== */
@@ -682,7 +678,6 @@ body.popup-tools #drawer { height: 100vh; border: none; }
   gap: 6px;
   min-height: 0;
 }
-#main.closed { grid-template-columns: 0 minmax(0, 1fr) minmax(300px, 25%); }
 .panel { background: var(--panel); border-radius: 8px; overflow: hidden; min-width: 0; min-height: 0; }
 
 /* 左：ライブラリ */
@@ -719,7 +714,6 @@ body.popup-tools #drawer { height: 100vh; border: none; }
 #stage { grid-column: 2; display: flex; flex-direction: column; padding: 0; }
 .panel-head { display: flex; align-items: center; height: 38px; padding: 0 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
 #screen { margin: 10px; border-radius: 4px; background: #000; flex: 1; }
-#stageNote { margin: 10px; }
 #playbar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 6px 14px 10px; }
 #timeText { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--dim); }
 #timeText b { color: var(--accent); font-weight: 500; }
@@ -919,8 +913,20 @@ body { grid-template-rows: 44px minmax(0, 1fr); }
 /* パネルの並び：左 | 線 | プレーヤー | 線 | 右 ／ その下に 線 | タイムライン */
 #editor { --lw: 30vw; --rw: 24vw; --th: 300px; grid-template-rows: minmax(0, 1fr) 6px var(--th); gap: 0; padding: 0 6px 6px; }
 #main { grid-template-columns: var(--lw) 6px minmax(0, 1fr) 6px var(--rw); gap: 0; transition: none; }
-#main.closed { grid-template-columns: 0 0 minmax(0, 1fr) 6px var(--rw); }
-#main.closed #drawer, #main.closed .split[data-split="left"] { display: none; }
+/* 別ウィンドウに出したパネルは、本体からなくして、のこりのパネルを広げる */
+.split[data-split="left"] { grid-column: 2; }
+.split[data-split="right"] { grid-column: 4; }
+#main.no-tools { grid-template-columns: 0 0 minmax(0, 1fr) 6px var(--rw); }
+#main.no-stage { grid-template-columns: minmax(0, 1fr) 0 0 6px var(--rw); }
+#main.no-tools #drawer, #main.no-tools .split[data-split="left"],
+#main.no-stage #stage, #main.no-stage .split[data-split="left"] { display: none; }
+/* 両方とも出したとき：左にタイムライン（高さいっぱい）、右に設定 */
+#editor.both-out { grid-template-columns: minmax(0, 1fr) 6px var(--rw); grid-template-rows: minmax(0, 1fr); }
+#editor.both-out #main { display: contents; }
+#editor.both-out #timeline { grid-column: 1; grid-row: 1; }
+#editor.both-out .split[data-split="right"] { grid-column: 2; grid-row: 1; }
+#editor.both-out #inspector { grid-column: 3; grid-row: 1; }
+#editor.both-out .split.h { display: none; }
 #drawer { grid-column: 1; }
 #stage { grid-column: 3; }
 #inspector { grid-column: 5; }
@@ -1054,3 +1060,6 @@ body.dropping .import-box { border-color: var(--accent); border-style: dashed; }
 #overlay { z-index: 1000; }
 /* 大きさを変えてる最中は、どこにマウスがあってもカーソルをそのままに */
 body.resizing * { cursor: inherit !important; }
+
+/* 別ウィンドウのプレーヤー：ウィンドウいっぱいに */
+body.popup-preview #stage { position: fixed; inset: 0; border-radius: 0; }

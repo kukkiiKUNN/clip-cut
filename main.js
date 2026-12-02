@@ -30,7 +30,7 @@ function makeWindow() {
 
   // 別ウィンドウ（プレビュー・道具）を開けるようにする
   win.webContents.setWindowOpenHandler(({ frameName }) => {
-    const size = frameName === 'preview' ? { width: 960, height: 600 } : { width: 340, height: 720 }
+    const size = frameName === 'preview' ? { width: 960, height: 640 } : { width: 520, height: 760 }
     return {
       action: 'allow',
       overrideBrowserWindowOptions: {

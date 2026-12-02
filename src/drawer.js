@@ -294,7 +294,6 @@ function drawPanel() {
   $$('#tabs button[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool))
   $$('.pane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== tool))
   $('cats').innerHTML = (CATS[tool] || []).map((n, i) => `<button class="${i === 0 ? 'on' : ''}">${n}</button>`).join('')
-  $('main').classList.toggle('closed', !!popups.tools) // 別ウィンドウに出てるときは、ここは閉じる
   if (tool === 'highlight') drawHlList()
   const c = pickedClip()
   $$('#fxList .fx').forEach((el) => el.classList.toggle('on', !!c && el.dataset.v === (c.effect ? c.effect.type : 'none')))
